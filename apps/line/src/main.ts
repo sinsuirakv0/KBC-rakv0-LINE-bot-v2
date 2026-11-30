@@ -84,7 +84,8 @@ async function main(): Promise<void> {
   startup("initialize-line-client");
   const gate = new ApiScheduler(controller.signal, integerSetting("LINE_API_CONCURRENCY", 2, 1, 4),
     integerSetting("LINE_API_INTERVAL_MS", 250, 100, 5000));
-  const client = new BaseClient({ device: device as Device, storage });
+  // LINEJS #280: /enc のHTTP 404障害への暫定対処。HTTPS/TLSは維持する。
+  const client = new BaseClient({ device: device as Device, storage, legy: { encrypted: false } });
   client.config.timeout = 15000;
   installApiScheduler(client, gate, controller.signal);
   client.on("update:authtoken", token => {
