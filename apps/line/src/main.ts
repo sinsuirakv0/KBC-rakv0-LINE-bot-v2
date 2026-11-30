@@ -16,6 +16,26 @@ import { RuntimeMonitor } from "./adapter/runtime.js";
 const QUERY_WORKERS = 2;
 const DELIVERY_WORKERS = 2;
 
+// 起動診断には固定の段階名・分類だけを追加し、認証情報や例外本文は出力しない。
+let startupStage = "configuration";
+function startup(stage: string): void {
+  startupStage = stage;
+  console.log(JSON.stringify({ kind: "startup", stage }));
+}
+
+function failureCategory(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  if (/unable to authenticate data|unsupported state/i.test(message)) return "backup-authentication";
+  if (/database disk image is malformed|file is not a database/i.test(message)) return "sqlite-corruption";
+  if (/database is locked|database is busy/i.test(message)) return "sqlite-locked";
+  if (/database or disk is full|disk full/i.test(message)) return "sqlite-full";
+  if (/malformed JSON|unexpected token|unexpected end of JSON/i.test(message)) return "invalid-json";
+  if (/incorrect header check|unexpected end of file|invalid distance/i.test(message)) return "invalid-compressed-data";
+  if (/fetch failed|network error|socket hang up|connection reset/i.test(message)) return "network";
+  if (/timed out|timeout/i.test(message)) return "timeout";
+  return "unclassified";
+}
+
 function integerSetting(name: string, fallback: number, min: number, max: number): number {
   const value = Number(process.env[name] ?? fallback);
   if (!Number.isInteger(value) || value < min || value > max) throw new Error(`Invalid${name}`);
@@ -23,6 +43,7 @@ function integerSetting(name: string, fallback: number, min: number, max: number
 }
 
 async function main(): Promise<void> {
+  startup("configuration");
   if (process.env.LINE_OLD_BOT_STOPPED !== "1") throw new Error("StopOldBotBeforeStarting");
   const device = process.env.LINE_DEVICE ?? "DESKTOPWIN";
   if (!["DESKTOPWIN", "DESKTOPMAC", "ANDROID", "ANDROIDSECONDARY", "IOS", "IOSIPAD", "WATCHOS", "WEAROS"].includes(device)) throw new Error("InvalidDevice");
@@ -32,17 +53,21 @@ async function main(): Promise<void> {
   const searchDataPath = resolve(process.env.SEARCH_DATA_PATH ?? "storage/search/catalog.json");
   const searchData = new SearchDataUpdater(searchDataPath);
   const persistence = GitHubPersistence.fromEnvironment(authPath, databasePath);
+  startup("restore-backup");
   const restoredFromBackup = await persistence?.restore() ?? false;
+  startup("restore-legacy-settings");
   const permissionsPath = process.env.BOT_PERMISSIONS_PATH?.trim() ? resolve(process.env.BOT_PERMISSIONS_PATH) :
     persistence ? resolve("storage/permissions.json") : undefined;
   const legacyOcSettingsPath = process.env.LEGACY_OC_SETTINGS_PATH?.trim() ? resolve(process.env.LEGACY_OC_SETTINGS_PATH) :
     persistence ? resolve("storage/legacy-oc-settings.json") : undefined;
   if (persistence && permissionsPath && legacyOcSettingsPath) await persistence.restoreSettings(permissionsPath, legacyOcSettingsPath);
+  startup("load-auth-storage");
   const storage = new AuthStorage(authPath, error => controller.abort(error),
     persistence ? data => persistence.protectAuth(data) : undefined);
   await storage.load();
   const token = await storage.get(".auth") ?? process.env.LINE_AUTH_TOKEN;
   if (typeof token !== "string" || !token) throw new Error("MissingStoredAuthToken");
+  startup("initialize-line-client");
   const gate = new ApiScheduler(controller.signal, integerSetting("LINE_API_CONCURRENCY", 2, 1, 4),
     integerSetting("LINE_API_INTERVAL_MS", 250, 100, 5000));
   const client = new BaseClient({ device: device as Device, storage });
@@ -59,6 +84,7 @@ async function main(): Promise<void> {
   const connectionState = () => recovery.blocked ? recovery.state : receiver?.status ?? "starting";
   const monitor = new RuntimeMonitor(gate, QUERY_WORKERS, DELIVERY_WORKERS,
     () => ({ state: connectionState(), chats: receiver?.metrics.listedChats ?? 0 }));
+  startup("initialize-monitor");
   await monitor.initialize();
   let started = false;
   let shutdownTimer: NodeJS.Timeout | undefined;
@@ -79,6 +105,7 @@ async function main(): Promise<void> {
       logs: logs?.metrics, searchData: searchData.metrics,
       runtime: monitor.snapshot(), rssBytes: process.memoryUsage().rss, uptimeSeconds: process.uptime() }));
   });
+  startup("listen-health-server");
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(integerSetting("PORT", 3000, 1, 65535), "0.0.0.0", resolve);
@@ -92,6 +119,7 @@ async function main(): Promise<void> {
   }, 60000);
   const tasks: Promise<void>[] = [];
   try {
+    startup("line-login");
     while (!controller.signal.aborted) {
       try {
         await recovery.beforeConnect();
@@ -102,9 +130,11 @@ async function main(): Promise<void> {
         recovery.failed(error);
       }
     }
+    startup("flush-login-auth");
     controller.signal.throwIfAborted();
     await storage.flush();
     if (!client.profile?.mid) throw new Error("MissingAccountOwner");
+    startup("initialize-core");
     core = createCore({ databasePath, ownerId: client.profile.mid, restoredFromBackup,
       logsEnabled: Boolean(persistence) && process.env.OC_LOGS_ENABLED === "1",
       maxRetainedEvents: integerSetting("CORE_MAX_RETAINED_EVENTS", 131072, 8192, 524288),
@@ -114,10 +144,12 @@ async function main(): Promise<void> {
       ffmpegPath: process.env.FFMPEG_PATH?.trim() || (process.platform === "linux" ? "/usr/bin/ffmpeg" : undefined),
       motionRemoteUrl: process.env.MOTION_REMOTE_URL?.trim() || undefined,
       motionRemoteSecret: process.env.MOTION_REMOTE_SECRET?.trim() || undefined }, () => monitor.snapshot());
+    startup("initialize-receiver");
     const directory = new SquareDirectory(client);
     receiver = new Receiver(client, core, gate, controller.signal, directory, recovery);
     const activeCore = core;
     if (persistence && process.env.OC_LOGS_ENABLED === "1") logs = new LogSync(activeCore, persistence);
+    startup("initial-core-backup");
     await persistence?.backup(activeCore);
     const deliver = async (query = false) => {
       while (!controller.signal.aborted) {
@@ -134,6 +166,7 @@ async function main(): Promise<void> {
         console.log(JSON.stringify({ kind: "delivery", operation: action.type, status, code, queueWaitMs: queuedMs }));
       }
     };
+    startup("run-workers");
     started = true;
     tasks.push(receiver.run(), ...Array.from({ length: DELIVERY_WORKERS }, () => deliver()),
       ...Array.from({ length: QUERY_WORKERS }, () => deliver(true)), activeCore.runMediaJobs(), activeCore.runStoreMonitors());
@@ -141,6 +174,9 @@ async function main(): Promise<void> {
     if (persistence) tasks.push(persistence.run(activeCore, controller.signal));
     if (logs) tasks.push(logs.run(controller.signal));
     await Promise.all(tasks);
+  } catch (error) {
+    console.error(JSON.stringify({ kind: "stageFailure", stage: startupStage, code: errorCode(error), category: failureCategory(error) }));
+    throw error;
   } finally {
     stop();
     core?.shutdown();
@@ -163,6 +199,6 @@ async function main(): Promise<void> {
 }
 
 void main().then(() => process.exit(0)).catch(error => {
-  console.error(JSON.stringify({ kind: "fatal", code: errorCode(error) }));
+  console.error(JSON.stringify({ kind: "fatal", stage: startupStage, code: errorCode(error), category: failureCategory(error) }));
   process.exit(1);
 });
