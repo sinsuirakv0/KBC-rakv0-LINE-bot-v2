@@ -25,6 +25,8 @@ function startup(stage: string): void {
 
 function failureCategory(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
+  if (/^Request internal failed: status=\d{3}\b/.test(message)) return "line-response-decode";
+  if (/^auth token JSON must contain accessToken$/.test(message)) return "invalid-token-format";
   if (/unable to authenticate data|unsupported state/i.test(message)) return "backup-authentication";
   if (/database disk image is malformed|file is not a database/i.test(message)) return "sqlite-corruption";
   if (/database is locked|database is busy/i.test(message)) return "sqlite-locked";
@@ -34,6 +36,18 @@ function failureCategory(error: unknown): string {
   if (/fetch failed|network error|socket hang up|connection reset/i.test(message)) return "network";
   if (/timed out|timeout/i.test(message)) return "timeout";
   return "unclassified";
+}
+
+// LINEJSの解析失敗例外には応答ヘッダーと本文が含まれる。固定分類と数値だけを抽出する。
+function loginDiagnostics(error: unknown, gate: ApiScheduler) {
+  const message = error instanceof Error ? error.message : "";
+  const status = /^Request internal failed: status=([1-5]\d{2})\b/.exec(message);
+  const cause = error instanceof Error ? error.cause : undefined;
+  const causeCode = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+  const networkCode = typeof causeCode === "string" && ["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"].includes(causeCode) ? causeCode : undefined;
+  return { category: failureCategory(error), httpStatus: status ? Number(status[1]) : undefined,
+    networkCode, requests: gate.metrics.requests, getProfile: gate.metrics.methods.getProfile ?? 0,
+    refreshAccessToken: gate.metrics.methods.refreshAccessToken ?? 0 };
 }
 
 function integerSetting(name: string, fallback: number, min: number, max: number): number {
@@ -126,6 +140,7 @@ async function main(): Promise<void> {
         await gate.withProbe(() => client.loginProcess.login({ authToken: client.authToken ?? token }));
         break;
       } catch (error) {
+        console.error(JSON.stringify({ kind: "lineLoginFailure", code: errorCode(error), ...loginDiagnostics(error, gate) }));
         if (controller.signal.aborted || (!recovery.blocked && !authenticationFailed(error))) throw error;
         recovery.failed(error);
       }
