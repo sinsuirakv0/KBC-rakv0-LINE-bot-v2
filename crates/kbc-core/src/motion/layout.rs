@@ -6,7 +6,7 @@ use super::MotionError;
 use super::evaluate::{DrawPacket, evaluate};
 use super::plan::MotionPlan;
 use super::project::MotionProject;
-use super::raster::SpriteSheet;
+use super::raster::{SpriteSheet, quad_point};
 use super::request::MotionKind;
 
 const MAX_VIDEO_FRAMES: usize = 900;
@@ -174,26 +174,24 @@ fn packet_bounds(sprite: &SpriteSheet, packet: &DrawPacket) -> Result<Option<Bou
     let Some(visible) = sprite.visible_bounds(packet.cut_index, packet.blend_mode)? else {
         return Ok(None);
     };
-    let vertices = packet.vertices;
-    let dx = [
-        vertices[3][0] - vertices[0][0],
-        vertices[3][1] - vertices[0][1],
-    ];
-    let dy = [
-        vertices[1][0] - vertices[0][0],
-        vertices[1][1] - vertices[0][1],
-    ];
+    let [left, top, right, bottom] = visible;
     let mut bounds = Bounds::empty();
-    for x in [visible[0], visible[2]] {
-        for y in [visible[1], visible[3]] {
-            let point_x = vertices[0][0] + x * dx[0] + y * dy[0];
-            let point_y = vertices[0][1] + x * dx[1] + y * dy[1];
-            bounds.include(Bounds {
-                left: point_x,
-                top: point_y,
-                right: point_x,
-                bottom: point_y,
-            });
+    let mut include = |u, v| {
+        let [x, y] = quad_point(&packet.vertices, u, v);
+        bounds.include(Bounds { left: x, top: y, right: x, bottom: y });
+    };
+    for u in [left, right] {
+        include(u, top);
+        include(u, bottom);
+        let v = 1.0 - u;
+        if (top..=bottom).contains(&v) {
+            include(u, v);
+        }
+    }
+    for v in [top, bottom] {
+        let u = 1.0 - v;
+        if (left..=right).contains(&u) {
+            include(u, v);
         }
     }
     if [bounds.left, bounds.top, bounds.right, bounds.bottom]
