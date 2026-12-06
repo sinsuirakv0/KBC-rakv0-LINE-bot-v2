@@ -55,10 +55,10 @@ pub(super) fn evaluate(
         .animations
         .get(&motion)
         .ok_or_else(|| MotionError::invalid("requested animation is missing"))?;
-    if i64::from(frame) > animation.max_frame {
+    if i64::from(frame) > animation.viewer_last_frame() {
         return Err(MotionError::invalid(format!(
             "frame {frame} exceeds animation maximum {}",
-            animation.max_frame
+            animation.viewer_last_frame()
         )));
     }
     let mut parts = integer_pose(&project.model, animation, i64::from(frame))?;
@@ -107,7 +107,7 @@ fn integer_pose(
         .map(|part| reset_part(part, model))
         .collect::<Vec<_>>();
     for track in &animation.tracks {
-        let resolved_frame = resolve_track_frame(track, frame, animation.max_frame);
+        let resolved_frame = resolve_track_frame(track, frame);
         if let Some(value) = evaluate_track(track, resolved_frame)? {
             apply_property(&mut parts, track.part_index, track.property, value, model)?;
         }
@@ -116,48 +116,36 @@ fn integer_pose(
     Ok(parts)
 }
 
-fn positive_modulo(value: i64, divisor: i64) -> i64 {
-    if divisor == 0 {
-        0
-    } else {
-        ((value % divisor) + divisor) % divisor
+fn resolve_track_frame(track: &Track, frame: i64) -> i64 {
+    let period = track.last_frame - track.first_frame;
+    if frame < track.first_frame || frame < track.last_frame || period == 0 {
+        return frame;
     }
-}
-
-fn resolve_track_frame(track: &Track, frame: i64, animation_max_frame: i64) -> i64 {
-    let loop_length = track.last_frame - track.first_frame;
-    let modulus = if track.loop_value == -1 {
+    let elapsed = frame - track.first_frame;
+    if track.loop_value == -1 || (track.loop_value > 0 && elapsed / period < track.loop_value) {
+        track.first_frame + elapsed % period
+    } else {
         track.last_frame
-    } else {
-        animation_max_frame + 1
-    };
-    let mut frame = positive_modulo(frame + track.offset, modulus);
-    if track.loop_value > 0 && loop_length != 0 {
-        if frame > track.first_frame + track.loop_value * loop_length {
-            return track.last_frame;
-        }
-        if frame > track.first_frame && frame < track.first_frame + track.loop_value * loop_length {
-            frame = track.first_frame + positive_modulo(frame - track.first_frame, loop_length);
-        } else if frame >= track.first_frame + track.loop_value * loop_length {
-            frame = track.last_frame;
-        }
     }
-    frame
 }
 
 fn evaluate_track(track: &Track, frame: i64) -> Result<Option<f64>, MotionError> {
     let keys = &track.keys;
-    if keys.is_empty() || frame < keys[0].frame {
+    let Some((first, last)) = keys.first().zip(keys.last()) else {
+        return Ok(None);
+    };
+    if frame < first.frame {
         return Ok(None);
     }
-    for (index, current) in keys.iter().enumerate() {
-        if frame == current.frame {
-            return Ok(Some(current.value as f64));
-        }
-        let Some(next) = keys.get(index + 1) else {
-            continue;
-        };
-        if frame <= current.frame || frame >= next.frame {
+    if first.frame == last.frame {
+        return Ok(Some(first.value as f64));
+    }
+    if frame >= last.frame {
+        return Ok(Some(last.value as f64));
+    }
+    for (index, pair) in keys.windows(2).enumerate() {
+        let [current, next] = [&pair[0], &pair[1]];
+        if frame < current.frame || frame >= next.frame {
             continue;
         }
         if current.easing == 1 {
@@ -172,7 +160,7 @@ fn evaluate_track(track: &Track, frame: i64) -> Result<Option<f64>, MotionError>
             return Ok(Some(
                 current.value as f64
                     + divide(
-                        ((next.value - current.value) * numerator) as f64,
+                        ((i128::from(next.value) - i128::from(current.value)) * i128::from(numerator)) as f64,
                         denominator as f64,
                     )?,
             ));
@@ -180,18 +168,15 @@ fn evaluate_track(track: &Track, frame: i64) -> Result<Option<f64>, MotionError>
         let progress = numerator as f64 / denominator as f64;
         let power = current.easing_power;
         let eased = if power < 0 {
-            (1.0 - (1.0 - progress).powi((-power) as i32)).sqrt()
+            (1.0 - (1.0 - progress).powf(- (power as f64))).sqrt()
         } else {
-            1.0 - (1.0 - progress.powi(power as i32)).sqrt()
+            1.0 - (1.0 - progress.powf(power as f64)).sqrt()
         };
         return Ok(Some(
-            (current.value as f64 + (next.value - current.value) as f64 * eased).trunc(),
+            ((next.value - current.value) as f64).mul_add(eased, current.value as f64).trunc(),
         ));
     }
-    Ok(keys
-        .last()
-        .filter(|last| frame > last.frame)
-        .map(|last| last.value as f64))
+    Ok(Some(0.0))
 }
 
 fn lagrange(keys: &[KeyFrame], index: usize, frame: i64) -> Result<f64, MotionError> {
@@ -244,20 +229,10 @@ fn apply_property(
     model: &Model,
 ) -> Result<(), MotionError> {
     let base = &model.parts[part_index];
-    if property == 0 {
-        let parent = value.trunc() as i64;
-        parts[part_index].parent = if valid_parent(part_index, parent, parts) {
-            parent
-        } else if part_index == 0 {
-            -1
-        } else {
-            0
-        };
-        return Ok(());
-    }
     let part_count = parts.len() as i64;
     let part = &mut parts[part_index];
     match property {
+        0 => part.parent = value.trunc() as i64,
         1 => part.id = value.trunc() as i64,
         2 => part.image_index = value.trunc() as i64,
         3 => {
@@ -284,18 +259,12 @@ fn apply_property(
 }
 
 fn valid_parent(part_index: usize, parent: i64, parts: &[PartState]) -> bool {
-    if parent < 0 || parent >= parts.len() as i64 || parent == part_index as i64 {
-        return false;
-    }
     let mut visited = HashSet::from([part_index as i64]);
     let mut current = parent;
-    while current >= 0 {
-        if !visited.insert(current) {
-            return false;
-        }
-        current = parts.get(current as usize).map_or(-1, |part| part.parent);
+    while current >= 0 && current < parts.len() as i64 && visited.insert(current) {
+        current = parts[current as usize].parent;
     }
-    true
+    current == -1
 }
 
 fn validate_animated_parents(parts: &mut [PartState]) {
@@ -382,7 +351,7 @@ fn calculate_part_transform(
         part.native_opacity = divide(base.opacity as f64 * part.opacity_factor, opacity_unit)?;
         part.native_flip_x = part.flip_x < 0;
         part.native_flip_y = part.flip_y < 0;
-        part.matrix = Some(translation(part.x, part.y));
+        part.matrix = Some(translation(part.x - base.x as f64, part.y - base.y as f64));
     }
     if part.flip_x < 0 {
         part.native_scale_x = -part.native_scale_x;
@@ -508,4 +477,51 @@ fn packets(project: &MotionProject, parts: &[PartState]) -> Result<Vec<DrawPacke
         });
     }
     Ok(packets)
+}
+
+#[test]
+#[ignore = "KBC_MOTION_TEST_ASSETS must point to the original ImageData directory"]
+fn original_attack_key_boundaries() {
+    use super::assets::MotionAssets;
+    use std::{collections::HashMap, fs, path::PathBuf};
+
+    let root = PathBuf::from(std::env::var_os("KBC_MOTION_TEST_ASSETS").unwrap());
+    let read = |name| fs::read(root.join(name)).unwrap();
+    let assets = MotionAssets {
+        sprite: Vec::new(),
+        imgcut: read("837_c.imgcut"),
+        model: read("837_c.mamodel"),
+        animations: HashMap::from([(MotionKind::Attack, read("837_c02.maanim"))]),
+    };
+    let project = MotionProject::parse(&assets).unwrap();
+    let animation = &project.animations[&MotionKind::Attack];
+    for frame in 81..=106 {
+        assert_eq!(integer_pose(&project.model, animation, frame).unwrap()[66].parent, 76);
+    }
+    // JP 16.0.4のARM64実命令で得たキーフレーム境界と積和の値。
+    for (frame, index, expected) in [
+        (13, 83, -30.0), (16, 112, 3.0),
+        (67, 5, 2.0), (67, 39, 0.0), (67, 68, -34.0), (67, 71, 0.0), (97, 81, -3.0),
+    ] {
+        let track = &animation.tracks[index];
+        assert_eq!(evaluate_track(track, resolve_track_frame(track, frame)).unwrap(), Some(expected));
+    }
+    let mut count = 0;
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for frame in 0..=120 {
+        let mut packets = evaluate(&project, MotionKind::Attack, frame).unwrap();
+        packets.sort_by_key(|packet| packet.part_index);
+        count += packets.len();
+        for packet in packets {
+            let values = [packet.part_index as i32]
+                .into_iter()
+                .chain(packet.vertices.into_iter().flatten().map(|value| value as i32))
+                .chain([(packet.opacity * 255.0).round() as i32]);
+            for value in values {
+                hash = (hash ^ u64::from(value as u32)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    // 全121姿勢の部品番号・4頂点・αバイトを原本の実命令結果と照合する。
+    assert_eq!((count, hash), (13_079, 0xd49a_5d6a_979d_a030));
 }

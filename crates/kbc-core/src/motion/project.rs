@@ -57,12 +57,20 @@ pub(super) struct Track {
     pub(super) keys: Vec<KeyFrame>,
     pub(super) first_frame: i64,
     pub(super) last_frame: i64,
-    pub(super) offset: i64,
 }
 
 pub(super) struct Animation {
     pub(super) tracks: Vec<Track>,
-    pub(super) max_frame: i64,
+    last_key_frame: i64,
+    total_frames: Option<i64>,
+    longest_finite_track: i64,
+}
+
+impl Animation {
+    pub(super) fn viewer_last_frame(&self) -> i64 {
+        let span = self.total_frames.unwrap_or(self.longest_finite_track);
+        self.last_key_frame.max(span - 1).max(1)
+    }
 }
 
 pub(super) struct MotionProject {
@@ -91,7 +99,7 @@ impl MotionProject {
     pub(super) fn max_frame(&self, motion: MotionKind) -> Option<u32> {
         self.animations
             .get(&motion)
-            .and_then(|animation| u32::try_from(animation.max_frame).ok())
+            .and_then(|animation| u32::try_from(animation.viewer_last_frame()).ok())
     }
 }
 
@@ -254,6 +262,8 @@ fn validate_parents(parts: &[ModelPart]) -> Result<(), MotionError> {
                 part.index
             )));
         }
+    }
+    for part in parts {
         let mut visited = HashSet::from([part.index as i64]);
         let mut parent = part.parent;
         while parent >= 0 {
@@ -277,7 +287,7 @@ fn parse_animation(text: &str) -> Result<Animation, MotionError> {
         ],
         "maanim",
     )?;
-    let _version = integer(lines.get(1), "maanim version")?;
+    let version = integer(lines.get(1), "maanim version")?;
     let count = usize::try_from(integer(lines.get(2), "maanim track count")?)
         .map_err(|_| MotionError::invalid("maanim track count is negative"))?;
     if count > 16_384 {
@@ -286,7 +296,7 @@ fn parse_animation(text: &str) -> Result<Animation, MotionError> {
     let mut cursor = 3;
     let mut tracks = Vec::with_capacity(count);
     for _ in 0..count {
-        let values = columns(lines.get(cursor), 5, "maanim track")?;
+        let values = columns(lines.get(cursor), 3, "maanim track")?;
         cursor += 1;
         let key_count = usize::try_from(integer(lines.get(cursor), "maanim key count")?)
             .map_err(|_| MotionError::invalid("maanim key count is negative"))?;
@@ -296,7 +306,10 @@ fn parse_animation(text: &str) -> Result<Animation, MotionError> {
         }
         let mut keys = Vec::with_capacity(key_count);
         for _ in 0..key_count {
-            let key = columns(lines.get(cursor), 4, "maanim key")?;
+            let key = columns(lines.get(cursor), if version < 1 { 3 } else { 4 }, "maanim key")?;
+            if key.iter().any(|value| i32::try_from(*value).is_err()) {
+                return Err(MotionError::invalid("maanim key exceeds the integer range"));
+            }
             cursor += 1;
             if !(0..=3).contains(&key[2]) {
                 return Err(MotionError::invalid("maanim easing is unsupported"));
@@ -305,20 +318,11 @@ fn parse_animation(text: &str) -> Result<Animation, MotionError> {
                 frame: key[0],
                 value: key[1],
                 easing: key[2],
-                easing_power: key[3],
+                easing_power: key.get(3).copied().unwrap_or(0),
             });
         }
-        let loop_value = values[2];
-        let offset = keys.first().map_or(0, |key| {
-            if key.frame < 0 || loop_value != 1 {
-                -key.frame
-            } else {
-                0
-            }
-        });
-        for key in &mut keys {
-            key.frame += offset;
-        }
+        let loop_value = i64::from(i32::try_from(values[2])
+            .map_err(|_| MotionError::invalid("maanim loop exceeds the integer range"))?);
         tracks.push(Track {
             part_index: usize::try_from(values[0])
                 .map_err(|_| MotionError::invalid("maanim part index is negative"))?,
@@ -327,26 +331,19 @@ fn parse_animation(text: &str) -> Result<Animation, MotionError> {
             first_frame: keys.first().map_or(0, |key| key.frame),
             last_frame: keys.last().map_or(0, |key| key.frame),
             keys,
-            offset,
         });
     }
-    let max_frame = tracks.iter().map(track_max_frame).max().unwrap_or(1).max(1);
-    Ok(Animation { tracks, max_frame })
-}
-
-fn track_max_frame(track: &Track) -> i64 {
-    if track.keys.is_empty() {
-        0
-    } else if track.loop_value != -1 {
-        if track.loop_value > 1 {
-            track.first_frame + (track.last_frame - track.first_frame) * track.loop_value
-                - track.offset
-        } else {
-            track.last_frame - track.offset
-        }
-    } else {
-        track.last_frame - track.offset.min(0)
-    }
+    let last_key_frame = tracks.iter().map(|track| track.last_frame).max().unwrap_or(0).max(0);
+    let longest_finite_track = tracks
+        .iter()
+        .filter(|track| track.loop_value != -1 && !track.keys.is_empty())
+        .map(|track| track.first_frame + (track.last_frame - track.first_frame) * track.loop_value + 1)
+        .max()
+        .unwrap_or(0)
+        .max(0);
+    let total_frames = (!tracks.iter().any(|track| track.loop_value == -1))
+        .then_some(longest_finite_track);
+    Ok(Animation { tracks, last_key_frame, total_frames, longest_finite_track })
 }
 
 fn validate_references(
