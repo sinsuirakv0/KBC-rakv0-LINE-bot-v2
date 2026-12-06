@@ -114,9 +114,11 @@ impl Rasterizer {
     pub(super) fn render(&mut self, packets: &[DrawPacket]) -> Result<&[u8], MotionError> {
         self.frame.fill(Color::from_rgba8(0x25, 0x2a, 0x32, 0xff));
         for packet in packets {
-            if packet.opacity <= 0.0 {
+            if packet.opacity == 0.0 {
                 continue;
             }
+            // tiny-skiaには正規化した値を渡し、評価器には符号と範囲を残す。
+            let opacity = packet.opacity.clamp(0.0, 1.0);
             let cut = self.sprite.cuts.get(packet.cut_index).ok_or_else(|| {
                 MotionError::invalid("draw packet references a missing sprite cut")
             })?;
@@ -135,7 +137,7 @@ impl Rasterizer {
                     0,
                     cut.pixmap.as_ref(),
                     &PixmapPaint {
-                        opacity: packet.opacity,
+                        opacity,
                         blend_mode: BlendMode::SourceOver,
                         quality: FilterQuality::Bilinear,
                     },
@@ -146,7 +148,7 @@ impl Rasterizer {
             } else {
                 draw_quad(
                     &mut self.frame, cut.pixmap.as_ref(), &self.layout,
-                    packet, packet.opacity, blend_mode(packet.blend_mode),
+                    packet, opacity, blend_mode(packet.blend_mode),
                 )?;
             }
         }
