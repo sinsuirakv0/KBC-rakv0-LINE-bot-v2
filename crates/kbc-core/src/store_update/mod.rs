@@ -528,7 +528,7 @@ mod tests {
             let mut db = core.database.lock().unwrap();
             let tx = db.transaction().unwrap();
             for index in 0..crate::MAX_ACTIONS {
-                tx.execute("INSERT INTO actions(id,event_id,chat,payload,due,created,status) VALUES(?1,'test','m2','',?2,?2,'unknown')",params![format!("test-{index}"),now]).unwrap();
+                tx.execute("INSERT INTO actions(id,event_id,chat,payload,due,created,status) VALUES(?1,'test','m2','{}',?2,?2,'unknown')",params![format!("test-{index}"),now]).unwrap();
             }
             tx.commit().unwrap();
         }
