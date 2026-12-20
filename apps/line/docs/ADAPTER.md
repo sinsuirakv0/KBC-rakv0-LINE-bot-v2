@@ -11,7 +11,7 @@
 | 関数・状態 | 働き・相互関係 |
 | --- | --- |
 | `AuthStorage` | SDKの認証・reqseqを直列更新し、tmp書込・fsync・renameで保存。成功後だけメモリを更新。保存エラー・64件の待機上限到達をglobal abortへ伝え、以後の読書きを拒否。`flush`は全保存を待つ |
-| `installApiScheduler` | 3.5.0の`requestCore`を包み、通常・LEGY・SDK token更新を共通枠へ接続。RPC本文の処理完了まで枠を持つ |
+| `installApiScheduler` | 3.6.14の`requestCore`を包み、通常・LEGY・SDK token更新を共通枠へ接続。RPC本文の処理完了まで枠を持つ |
 | `ApiScheduler.run / pace / pump` | 最大2実行・32待機のFIFOと開始間隔250ms。enqueue・完了・cooldown終了で自律的に起きる。初期値はLINEの許容制限値ではない |
 | `Receiver.session` | OCのservice 3だけをHTTP/2で購読。初期応答をSDK Thriftで読み、SDK既定Stream・先行cursor更新を使わない |
 | `accept` | SDK Eventをplain DTOへ変換。sender・REPLYの返信先もDTOへ正規化し、非同期Nativeのcommit後だけSDKの再接続用syncを進める |
@@ -38,7 +38,7 @@ HTTP/2の初期接続とsign-on待ちは各15秒。PUSH入力の組立Bufferは1
 
 ## 今回の対応範囲と観測
 
-コマンドはtxtの応答・help、ut/tut/stの検索・番号リプライ・origin画像、確認用test-notify。[Command実装](../../../crates/kbc-core/src/commands/docs/COMMANDS.md)を参照。ping本文は旧LINEのpong!、登録と引数解析はDiscordのcatalog方式。個人・グループ、LINE thread固有メッセージ、旧Botの停止設定・一般通知機能は未対応。通常のOC管理は追加済み。
+コマンドはtxtの応答・help、ut/tut/stの検索・番号リプライ・origin画像、確認用test-notify。[Command実装](../../../crates/kbc-core/src/commands/docs/COMMANDS.md)を参照。ping本文は旧LINEのpong!、登録と引数解析はDiscordのcatalog方式。旧Botの一般通知機能は未対応だった。個人・グループ対応は末尾の2026-12-20節を参照。通常のOC管理は追加済み。
 
 未知イベントは種別と件数を最大64種で観測し、媒体・対象の参加退出もCoreへ正規化する。ログには本文・トークID・message ID・認証値・SDKの生の例外を出さない。受信後の詳細はローカルSQLiteに残る。ログはstdoutの集計と配送結果のみ。毎分CPU（1core比）、RSS・heap、API・受信・配送・容量を出す。`/health`は受信ready時200、それ以外503。PUSH heartbeatだけで全メッセージの受信成功を保証しない。
 
@@ -123,3 +123,7 @@ Protocol v22のRuntimeMonitorは既存60秒metrics Timerへ接続し、cgroup CP
 2026-10-15、Protocol v23のmemberDtoはSquareMember.createdAtを正のsafe integerとして任意createdAtMsへ保持する。既存の退出確認getSquareMemberの返値をCoreの初参加補完に使い、追加API・キャッシュ・受信方式の変更はない。旧返値で時刻がない場合は省略する。[誤判定の再現・関数・検証](../../../crates/kbc-core/src/oc/docs/OC.md)。npm公開版は同日3.5.0を確認したが、今回の判定修正は採用済み3.4.2で検証し、受信/通信内部を使うSDK更新は別の互換性確認へ分離する。package/lockは変更しない。
 
 2026-10-17、membershipは更新応答の状態を確認できればプロフィール項目の省略だけでunknownにしない。状態を確認できない応答とILLEGAL_ARGUMENTの場合だけ、共通RPC枠でgetSquareMemberを最大1回行う。ILLEGAL_ARGUMENT後も希望する処分状態なら成功、異なれば元の拒否でfailed、確認GETの失敗は専用codeを付けunknownに分ける。他の明確なSquareExceptionはfailed。自動再処分しない。Profile/rolesやPUSH・認証・Protocol v23の境界は変更しない。[全分岐・code・検証](MEMBERSHIP_RESULTS.md)。
+
+## 通常Talk（2026-12-20）
+
+個人u・グループc・旧ROOM rの受信と配送を追加。OCのHTTP/2 PUSH接続に、LINEJS既定のservice 8購読を追加。TalkReceiverはPUSHフレームを永続化してから次のsign-onを送る。周期HTTP取得は行わず、Core・Outbox・API Schedulerを共有する。[通信・E2EE・配送仕様](TALK.md)。

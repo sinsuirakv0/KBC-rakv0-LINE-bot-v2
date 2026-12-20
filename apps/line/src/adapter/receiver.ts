@@ -8,6 +8,7 @@ import { ApiScheduler, errorCode } from "./api.js";
 import { normalizeEvents } from "./events.js";
 import { joinedChatPage, type SquareDirectory } from "./square.js";
 import type { LineRecovery } from "./recovery.js";
+import { isTalkChat, TALK_PUSH_SERVICE, type TalkPushRequest, type TalkReceiver } from "./talk.js";
 
 type AccountPage = Awaited<ReturnType<BaseClient["square"]["fetchMyEvents"]>>;
 type ChatPage = Awaited<ReturnType<BaseClient["square"]["fetchSquareChatEvents"]>>;
@@ -28,7 +29,7 @@ export class Receiver {
   private chatRequests = new Map<string, Promise<boolean>>();
 
   constructor(private client: BaseClient, private core: NativeCore, private gate: ApiScheduler, private signal: AbortSignal,
-    private directory?: SquareDirectory, private recovery?: LineRecovery) {
+    private directory?: SquareDirectory, private recovery?: LineRecovery, private talk?: TalkReceiver) {
     if (recovery) recovery.onPause = () => this.closeSession?.();
     const nativePush = client.fetchPush;
     const transport = client as unknown as { fetchPush: typeof client.fetchPush };
@@ -49,6 +50,7 @@ export class Receiver {
   }
 
   async run(): Promise<void> {
+    await this.talk?.prepare();
     await Promise.all([this.runPush(), this.runPolling()]);
   }
 
@@ -171,7 +173,7 @@ export class Receiver {
       if (this.signal.aborted) break;
       const now = Date.now();
       let priority: Set<string>;
-      try { priority = new Set(this.core.priorityChats()); }
+      try { priority = new Set(this.core.priorityChats().filter(chat => !isTalkChat(chat))); }
       catch (error) { throw Object.assign(new Error(errorCode(error)), { name: "CoreStoreError" }); }
       for (const id of priority) if ((!listed || listed.has(id)) && !targets.has(id)) {
         if (targets.size >= 2048) throw Object.assign(new Error("PollingChatCapacity"), { name: "CoreStoreError" });
@@ -275,6 +277,12 @@ export class Receiver {
 
   private async session(): Promise<void> {
     const push = this.client.push;
+    const talk = this.talk?.routing.enabled ? this.talk : undefined;
+    const talkAbort = new AbortController();
+    let talkTask: Promise<void> | undefined;
+    let talkFailure: unknown;
+    type TalkWaiter = { resolve: (data: Uint8Array) => void; reject: (error: unknown) => void };
+    let talkWaiter: TalkWaiter | undefined;
     const version = this.recovery?.version;
     let checking = this.recovery?.blocked ?? false;
     const verify = <T>(operation: () => Promise<T>) => checking ? this.gate.withProbe(operation) : operation();
@@ -294,6 +302,13 @@ export class Receiver {
     void initial.catch(() => {});
     push.onSignOnResponse = (requestId, _finished, data) => {
       lastFrameAt = Date.now();
+      if (closed) return;
+      if (push.signOnRequests[requestId]?.[0] === TALK_PUSH_SERVICE) {
+        delete push.signOnRequests[requestId];
+        if (data.byteLength > 1024 * 1024) talkWaiter?.reject(new Error("PushBufferLimit"));
+        else talkWaiter?.resolve(data);
+        return;
+      }
       try {
         if (push.signOnRequests[requestId]?.[0] !== 3 || data.byteLength > 1024 * 1024) throw new Error("UnexpectedSignOn");
         delete push.signOnRequests[requestId];
@@ -325,8 +340,39 @@ export class Receiver {
     await this.gate.pace();
     this.outgoingBytes = 0;
     const initialize = push.initializeConn.bind(push) as unknown as (state: number, services: number[]) => ReturnType<typeof push.initializeConn>;
-    const conn = await this.gate.withProbe(() => initialize(1, [3]));
-    const close = () => { closed = true; initialReject(new Error("PushClosed")); wake?.(); void conn.close(); };
+    // SDKの標準購読[3, 8]を同じHTTP/2接続で使用する。Talk無効時は従来の[3]のみ。
+    const conn = await this.gate.withProbe(() => initialize(1, talk ? [3, TALK_PUSH_SERVICE] : [3]));
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      talkAbort.abort();
+      const error = new Error("PushClosed");
+      initialReject(error);
+      talkWaiter?.reject(error);
+      wake?.();
+      void conn.close();
+    };
+    const receiveTalk = async (request: TalkPushRequest): Promise<Uint8Array> => {
+      if (closed || talkAbort.signal.aborted) throw new Error("PushClosed");
+      if (talkWaiter) throw new Error("TalkSignOnOverlap");
+      let waiter!: TalkWaiter;
+      const response = new Promise<Uint8Array>((resolve, reject) => { waiter = { resolve, reject }; });
+      void response.catch(() => {});
+      talkWaiter = waiter;
+      try {
+        // 既存のConnManagerのsign-on生成・HTTP/2フレーミングをそのまま利用する。
+        await push.buildAndSendSignOnRequest(conn, TALK_PUSH_SERVICE, request);
+        return await response;
+      } finally {
+        if (talkWaiter === waiter) {
+          talkWaiter = undefined;
+          // 送信準備中に失敗した場合も、SDKの要求tableに古いTalk項目を残さない。
+          for (const [id, entry] of Object.entries(push.signOnRequests)) {
+            if (entry[0] === TALK_PUSH_SERVICE) delete push.signOnRequests[Number(id)];
+          }
+        }
+      }
+    };
     this.closeSession = close;
     if (version !== this.recovery?.version) close();
     this.signal.addEventListener("abort", close, { once: true });
@@ -356,6 +402,7 @@ export class Receiver {
       this.metrics.sessions++;
       this.metrics.signOns++;
       this.phase = "syncing";
+      // Squareの初期購読を先行させ、Core保存と認証復旧完了後に同じ接続へTalkを追加する。
       read = push.InitAndRead([3]);
       void read.then(() => initialReject(new Error("PushClosed")), initialReject).finally(close);
       const initialTimer = setTimeout(() => initialReject(new Error("SignOnTimeout")), 15000);
@@ -387,6 +434,13 @@ export class Receiver {
         if (version !== this.recovery?.version) throw new Error("LineApiUnavailable");
         this.recovery?.healthy();
         checking = false;
+        if (talk && !talkTask && !closed) {
+          talkTask = talk.runPushSession(receiveTalk, talkAbort.signal).catch(error => {
+            // Coreの永続化失敗・認証失敗を隠さない。通常のTalk拒否はTalk内で再試行する。
+            talkFailure = error;
+            close();
+          });
+        }
         const ttl = Number(page.subscription.ttlMillis);
         // 購読期限でだけ更新する。ttlが得られない応答は30分を仮の観測値にする。
         const renewAt = Date.now() + (Number.isFinite(ttl) && ttl > 0 ? Math.max(1000, Math.min(86400000, ttl * 0.8)) : 1800000);
@@ -420,10 +474,12 @@ export class Receiver {
       this.signal.removeEventListener("abort", close);
       close();
       await read?.catch(() => {});
+      await talkTask;
       await noopTask;
       await conn.resStream?.cancel().catch(() => {});
       push.conns = [];
       push.signOnRequests = {};
+      if (talkFailure && !this.signal.aborted) throw talkFailure;
     }
   }
 }

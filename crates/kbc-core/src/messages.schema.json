@@ -649,6 +649,12 @@
     "pages"
   ],
   "commands.chat_page_expired": [],
+  "talk.id_chat": ["mid"],
+  "talk.id_help": [],
+  "talk.id_reply": ["target"],
+  "talk.id_user": ["mid"],
+  "talk.oc_only": [],
+  "talk.skd_root": [],
   "update.on": [],
   "update.off": [],
   "update.permission": [],

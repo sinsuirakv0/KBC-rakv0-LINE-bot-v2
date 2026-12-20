@@ -69,7 +69,7 @@ ActionResultは新しいLINE取得Batchとは別に有限な結果経路で受�
 
 第一段階はOpenChatのみ。参加OCの各トーク・サブトークは原則利用可能とし、OC用の事前許可リストは作らない。旧版の権限・停止設定と、実際の参加・操作可能状態は維持する。
 
-個人・グループは後続段階でOC内から許可設定する。設計上のトーク種別は拡張できるようにするが、今はTalk受信・復号・許可UIを実装しない。未参加OCへ設定や購読が残っていても、APIを繰り返し呼ばない。
+個人・グループは参加済みの全Talkを既定で利用可能とする。u/c/r MIDで経路を分離し、1本のHTTP/2 PUSH接続でOC service 3とTalk service 8を購読し、Talkのrevision cursorとE2EE状態をOCとは別のcheckpointに保存する。Talkは周期的なHTTP syncを実行しない。TalkはOC管理・OC会話ログへ渡さない。未参加OCへ設定や購読が残っていても、APIを繰り返し呼ばない。
 
 ## 5. Inboxと処理の順序
 
@@ -120,3 +120,5 @@ LINEにDiscordと同じnonce保証があるとは仮定しない。送信結果�
 Protocol v5のOcRequest / Resultを既存Outboxへ接続し、OC設定・権限判断・対話・自動処分をRustへ配置した。TSはPUSHイベント正規化・有限OC対応cache・SDK入出力だけを担当する。読み取りは1照会loop、変更と返信は既存2配送loop、全APIの上限は共有する。[OC設計判断](../decisions/OC_MANAGEMENT_V1.md) と [実装・関数](../../crates/kbc-core/src/oc/docs/OC.md) を参照。
 
 現行Protocolは[型定義](../../crates/kbc-protocol/src/lib.rs)を正とする。IDの照会・遠隔OC操作・履歴削除・Botの表示名更新も既存OC Outbox・照会Workerを共有し、独立したCommand専用Queueを作らない。PUSHと補助chat取得は同一cursorのPromiseを共有する。機能状態はRust DBが所有し、暗号化snapshot・ログgzipとGitHub入出力はAdapterが担当する。[現行Adapter](../../apps/line/docs/ADAPTER.md)。
+
+通常Talkの通信境界・復号・配送は[Talk Adapter](../../apps/line/docs/TALK.md)を参照。Protocolの形と共通Outboxは変更しない。

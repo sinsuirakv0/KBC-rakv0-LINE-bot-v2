@@ -24,7 +24,7 @@ export function authenticationFailed(error: unknown): boolean {
 
 type Job = { execute: () => Promise<unknown>; resolve: (value: unknown) => void; reject: (error: unknown) => void };
 const MAX_API_QUEUE = 32;
-export type SendAttempt = { started: boolean; method?: "sendMessage" | "sendSquareThreadMessage" | "destroyMessage" | "destroyMessages" | "uploadMedia" | "updateSquareMember" | "updateSquareMembers" | "reportSquareMessage"; beforeSend: () => void };
+export type SendAttempt = { started: boolean; method?: "sendMessage" | "sendSquareThreadMessage" | "destroyMessage" | "destroyMessages" | "unsendMessage" | "uploadMedia" | "updateSquareMember" | "updateSquareMembers" | "reportSquareMessage"; beforeSend: () => void };
 
 export class ApiScheduler {
   private queue: Job[] = [];
@@ -169,7 +169,7 @@ async function checkRateLimit(response: Response, gate: ApiScheduler): Promise<R
 }
 
 export function installApiScheduler(client: BaseClient, gate: ApiScheduler, signal: AbortSignal): void {
-  // 3.5.0配布物で確認した内部境界。LEGY・通常RPCとも、本文の処理完了まで枠を保持する。
+  // 3.6.14配布物で確認した内部境界。LEGY・通常RPCとも、本文の処理完了まで枠を保持する。
   const request = client.request as unknown as { requestCore: (...args: unknown[]) => Promise<unknown> };
   if (typeof request.requestCore !== "function") throw new Error("UnsupportedLinejsRequest");
   const original = request.requestCore.bind(client.request);

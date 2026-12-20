@@ -26,6 +26,7 @@ mod permissions;
 mod push;
 mod skd;
 mod store_update;
+mod talk;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -373,11 +374,18 @@ impl Runtime {
             {
                 continue;
             }
-            if self.logs_enabled {
-                logs::ingest(&tx, &event)?;
-            }
-            if !oc::ingest(self, &tx, &event, &plan, now)? {
-                self.apply_command(&tx, &event, plan, now)?;
+            if talk::is_chat(oc::identity(&event).1) {
+                // 通常トークをOCの名前・履歴・モデレーション・GitHubログに入れない。
+                if !talk::ingest(self, &tx, &event, now)? {
+                    self.apply_command(&tx, &event, plan, now)?;
+                }
+            } else {
+                if self.logs_enabled {
+                    logs::ingest(&tx, &event)?;
+                }
+                if !oc::ingest(self, &tx, &event, &plan, now)? {
+                    self.apply_command(&tx, &event, plan, now)?;
+                }
             }
         }
         receipt.actions_created = tx.query_row(

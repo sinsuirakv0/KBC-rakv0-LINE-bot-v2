@@ -15,3 +15,7 @@ normalizeEventsは複数kickeeの通知を個別Eventへ展開する。Receiver.
 [階層・配列・同期契約](../../../docs/decisions/OC_LOG_STORAGE_V2.md)、[退避の契約](../../../docs/operations/GITHUB_RECOVERY.md)。
 
 MemberChangedのmetadata_jsonはmember-event行のextraへ保存する。source（push / chat / poll）、元eventType、receivedAtMsを含み、行のイベント時刻と取得時刻を比べる。既存v2配列・gzip形式は変えず、旧行のextra省略/nullも読める。複数kickeeの展開でも元eventTypeを保持する。実イベントIDの重複受付では最初に保存した観測を残す。
+
+## 通常Talkとの分離（2026-12-20）
+
+個人・グループ・旧ROOMのu/c/r MIDをOCログ・名前履歴へ記録しない。コマンド・リプライだけを共通Coreに渡すため、共通のInbox重複排除、Session、Outbox、通知と暗号化Core DB退避には処理に必要な情報が残り得る。通常会話のアーカイブは作成しない。

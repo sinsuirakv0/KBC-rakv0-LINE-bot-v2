@@ -495,7 +495,11 @@ impl Runtime {
         match outcome {
             Ok(MediaOutput::EventData { .. }) => unreachable!(),
             Ok(MediaOutput::Thread(contents)) => {
-                text = message!(message_catalog, "skd.root").into();
+                text = if crate::talk::is_chat(&chat_id) {
+                    message!(message_catalog, "talk.skd_root")
+                } else {
+                    message!(message_catalog, "skd.root")
+                }.into();
                 thread_contents = Some(contents);
             }
             Ok(MediaOutput::Superseded) => {

@@ -72,3 +72,7 @@ alltalkで過去履歴を取得中、!pingだけ応答し他OCのコマンドが
 採用。利用者指定により、認証失敗・PUSH全体の接続失敗時は通常APIを止め、認証更新＋再接続を最大3回行う。失敗後はAPI利用停止として1分ごとに1回だけ復旧を試す。SDK内部の同時refreshも1件へ集約し、Square購読の正常な最初のページを保存できてから再開する。HTTP接続・pingだけで再開しない。
 
 全OCの取得・配送を止める負担と、解除から最大1分＋接続時間の検知待ちを受け入れ、無効な認証での多数要求を抑える。OC個別の権限不足・未参加は局所障害を維持する。API利用停止はBot側の状態であり、LINE側の恒久制限と断定しない。checkpoint・未送信Action・unknownの扱いを維持し、停止による期限延長はしない。[実装・制約・検証](../../apps/line/docs/RECOVERY.md)。
+
+## 通常Talkの追加（2026-12-20）
+
+利用者指定に従い、HTTP long poll案は不採用。LINEJS 3.6.14の既定[3, 8]で、既存HTTP/2 /PUSH接続のOC service 3とTalk service 8を共存させる。Talkはサーバーのsync sign-on応答を待ち、ページをCoreに永続化してから次のsign-onを送る。OCは従来どおりpush hintで取得する。認証・cursor・handlerを区分し、Talkの通信は常時1要求、各ページ100件、最大256KiBのCore batch、暗号状態512トーク。Talk固有エラーは接続内で最大30秒backoff（共通rate limit待ちを除く）し、OCを止めない。認証・Core保存障害は既存復旧経路へ渡す。実環境での負荷・受信遅延は未計測。[詳細](../../apps/line/docs/TALK.md)。

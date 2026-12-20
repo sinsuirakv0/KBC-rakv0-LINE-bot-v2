@@ -7,3 +7,9 @@
 requestCore / fetch / fetchPushの境界、service 3のsign-on、Thrift型、refreshToken更新をオフラインで確認する。依存の更新でProtocolは変更しない。npmのlockのintegrityで配布物を固定し、node_modulesの独自パッチは追加しない。
 
 検証: TypeScript check/build、smoke（実SDK transport・Thrift・PUSH）、smoke:oc、smoke:skd、smoke:persistenceを3.5.0で実行。実LINEの認証更新・配備後の長時間接続は未検証。
+
+## 2026-12-20: 3.6.14
+
+JSR npm registryで最新公開版3.6.14を確認し、alias・lockを更新した。公開配布物のTalkService.sync / sendMessage / unsendMessage、E2EE.decryptE2EEMessage、OBS uploadMediaByE2EE / uploadObjTalk、Thrift型を照合した。通常TalkはSDKのPolling.listenTarget既定[3, 8]、ConnManager.buildAndSendSignOnRequestとTMoreCompact/TCompactの応答処理に沿ってPUSHへ統合した。内部TMoreCompact parserのinstanceで64bit revision精度と破損フレーム上限を補う。node_modulesの独自パッチは追加していない。TypeScript型検査、Rust Native build、実SDKのmock transportを含む smoke:talk / smoke:talk-core と従来の全8種Smokeは成功。実LINEの認証・長時間受信・復号とメディア配信は未検証。[通常Talk仕様](TALK.md)。
+
+追加PUSH検証は [通常Talk](TALK.md) を参照。

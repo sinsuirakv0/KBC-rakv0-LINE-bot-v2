@@ -20,3 +20,11 @@ navigation.previous = "前：前ページ"
 navigation.jump = "この一覧へリプライ\n{moves}　3p：3ページへ"
 navigation.finish = "終了：受付を終える"
 navigation.invalid_page = "移動できません。ページは1〜{pages}です。次・前、または3pのようにリプライしてください。"
+
+# 通常Talkの案内。OC固有の操作は出さない。
+talk.id_user = "ユーザーID\nMID: {mid}"
+talk.id_chat = "トークID\nMID: {mid}"
+talk.id_reply = "リプライ指定\nrelatedMessageId: {target}\nrelatedMessageServiceCode: TALK\nmessageRelationType: REPLY"
+talk.id_help = "通常トークのID\n!id / !id me: 自分のMID\n!id talk: トークMID\n!id message: このメッセージID\n!id reply: リプライ先ID"
+talk.oc_only = "この操作はOpenChat専用です。通常トークでは !ping / !help / !id / !push などを利用できます。"
+talk.skd_root = "イベントスケジュール\nリークを含む本文をこの投稿へのリプライで送信します。"

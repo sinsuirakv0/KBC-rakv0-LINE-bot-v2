@@ -13,8 +13,8 @@
 ・ping -応答確認
 ・push -予約・イベント・ガチャ通知
 ・pushsetting -通知設定
+・id -ID取得（トーク種別で機能が異なります）
+[OC専用]
 ・bot -botの設定
 ・test -実環境でのbot試験
-[OC関係]
 ・oc
-・id

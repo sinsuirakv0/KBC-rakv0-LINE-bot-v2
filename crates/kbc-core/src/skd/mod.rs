@@ -106,13 +106,18 @@ pub(crate) fn root_action(
     now: i64,
 ) -> Result<CoreAction> {
     validate_contents(&contents)?;
-    validate_contents(&[message!(runtime.content.messages, "skd.root").into()])?;
+    let root_text = if crate::talk::is_chat(&chat) {
+        message!(runtime.content.messages, "talk.skd_root")
+    } else {
+        message!(runtime.content.messages, "skd.root")
+    };
+    validate_contents(&[root_text.into()])?;
     Ok(CoreAction::SendMessage {
         action_id: id,
         event_id: event,
         chat_id: chat,
         related_message_id: String::new(),
-        text: message!(runtime.content.messages, "skd.root").into(),
+        text: root_text.into(),
         thread_root_id: None,
         thread_contents: Some(contents),
         mention: None,
