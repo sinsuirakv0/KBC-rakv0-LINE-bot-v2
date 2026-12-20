@@ -69,7 +69,7 @@ ActionResultは新しいLINE取得Batchとは別に有限な結果経路で受�
 
 第一段階はOpenChatのみ。参加OCの各トーク・サブトークは原則利用可能とし、OC用の事前許可リストは作らない。旧版の権限・停止設定と、実際の参加・操作可能状態は維持する。
 
-個人・グループは参加済みの全Talkを既定で利用可能とする。u/c/r MIDで経路を分離し、TalkのSYNC cursorとE2EE状態をOCとは別のcheckpointに保存する。TalkはOC管理・OC会話ログへ渡さない。未参加OCへ設定や購読が残っていても、APIを繰り返し呼ばない。
+個人・グループは参加済みの全Talkを既定で利用可能とする。u/c/r MIDで経路を分離し、1本のHTTP/2 PUSH接続でOC service 3とTalk service 8を購読し、Talkのrevision cursorとE2EE状態をOCとは別のcheckpointに保存する。Talkは周期的なHTTP syncを実行しない。TalkはOC管理・OC会話ログへ渡さない。未参加OCへ設定や購読が残っていても、APIを繰り返し呼ばない。
 
 ## 5. Inboxと処理の順序
 

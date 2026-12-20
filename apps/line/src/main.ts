@@ -164,10 +164,9 @@ async function main(): Promise<void> {
       motionRemoteSecret: process.env.MOTION_REMOTE_SECRET?.trim() || undefined }, () => monitor.snapshot());
     startup("initialize-receiver");
     const directory = new SquareDirectory(client);
-    receiver = new Receiver(client, core, gate, controller.signal, directory, recovery);
     const talkEnabled = integerSetting("LINE_TALK_ENABLED", 1, 0, 1) === 1;
-    const talkProtocol = integerSetting("LINE_TALK_SYNC_PROTOCOL", 4, 3, 4) as 3 | 4;
-    talk = new TalkReceiver(client, core, gate, controller.signal, client.profile.mid, talkEnabled, talkProtocol);
+    talk = new TalkReceiver(client, core, gate, controller.signal, client.profile.mid, talkEnabled);
+    receiver = new Receiver(client, core, gate, controller.signal, directory, recovery, talk);
     const talkRouting = talk.routing;
     const activeCore = core;
     if (persistence && process.env.OC_LOGS_ENABLED === "1") logs = new LogSync(activeCore, persistence);
@@ -190,7 +189,7 @@ async function main(): Promise<void> {
     };
     startup("run-workers");
     started = true;
-    tasks.push(receiver.run(), talk.run(), ...Array.from({ length: DELIVERY_WORKERS }, () => deliver()),
+    tasks.push(receiver.run(), ...Array.from({ length: DELIVERY_WORKERS }, () => deliver()),
       ...Array.from({ length: QUERY_WORKERS }, () => deliver(true)), activeCore.runMediaJobs(), activeCore.runStoreMonitors());
     tasks.push(searchData.run(controller.signal));
     if (persistence) tasks.push(persistence.run(activeCore, controller.signal));

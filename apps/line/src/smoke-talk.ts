@@ -2,12 +2,15 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { BaseClient } from "@evex/linejs/base";
-import { LINEStruct } from "@evex/linejs/thrift";
+import { LINEStruct, type NestedArray } from "@evex/linejs/thrift";
 import { TCompactProtocol } from "thrift";
 import { ApiScheduler, installApiScheduler } from "./adapter/api.js";
-import { TalkReceiver, TalkRouting, advanceTalkCursor, initialTalkCursor, normalizeTalkOperation, talkSyncIdle } from "./adapter/talk.js";
+import { TalkReceiver, TalkRouting, advanceTalkCursor, initialTalkCursor, normalizeTalkOperation, decodeTalkPushPage } from "./adapter/talk.js";
 import { deliverAction } from "./adapter/delivery.js";
+import { Receiver } from "./adapter/receiver.js";
+import type { CoreEvent } from "./protocol/generated/CoreEvent.js";
 import { createCore, PROTOCOL_VERSION, type ActionResult, type CoreAction, type NativeCore, type ReceivedBatch } from "./protocol/native.js";
 
 const mid = (prefix: string, char: string) => prefix + char.repeat(32);
@@ -41,13 +44,11 @@ const reply = await normalize(op("reply", group, "GROUP", { text: "2", relatedMe
 assert(reply?.type === "messageReceived" && reply.replyToMessageId === "prompt");
 assert.equal(await normalize(op("other-reply", group, "GROUP", { text: "2", relatedMessageId: "prompt", messageRelationType: 3, relatedMessageServiceCode: "SQUARE" })), null);
 assert(!routing.encrypted(alice));
-assert(talkSyncIdle(new DOMException("Timeout", "TimeoutError"), 5000));
-assert(talkSyncIdle(new Error("Request internal failed: status=410 method=sync bodyLength=0"), 5000));
-assert(!talkSyncIdle(new Error("Request internal failed: status=410 method=sync bodyLength=0"), 100));
 const initial = initialTalkCursor(null, originMs);
 const advanced = advanceTalkCursor(initial, page([op("big", owner, 0, {}, 26, 9007199254740995n)]));
 assert.equal(advanced.cursor.revision, "9007199254740995");
 assert.equal(advanced.cursor.globalRev, "9007199254740993");
+assert.equal(advanceTalkCursor(initial, { fullSyncResponse: { nextRevision: 100n } } as Page).cursor.revision, "100");
 assert.throws(() => advanceTalkCursor(initial, page([op("bad", owner, 0, {}, 26, -1n)])), /InvalidTalkRevision/);
 
 // Core受付の失敗、再取得、再起動をネットワークなしで再生する。
@@ -77,6 +78,176 @@ assert.equal(resumed.routing.encrypted(alice), false);
 await resumed.accept(page([]));
 assert.equal(batches.length, 1); // 空で変更のないcheckpointは維持
 controller.abort();
+
+// SDKのTMoreCompactを使った実際のsyncページ（グループ本文・64bit revision・MID table）。
+const largeRevision = 9007199254740995n;
+function varint(value: number | bigint): number[] {
+  let n = BigInt(value);
+  const result: number[] = [];
+  while (n >= 128n) { result.push(Number(n & 127n) | 128); n >>= 7n; }
+  result.push(Number(n)); return result;
+}
+const zig = (n: number | bigint) => varint(BigInt(n) << 1n);
+const rawString = (s: string) => [...varint(Buffer.byteLength(s)), ...Buffer.from(s)];
+const bitmap = (...fields: number[]) => varint(fields.reduce((bits, id) => bits | (1n << BigInt(id)), 0n));
+const tableMid = (mid: string) => [mid.charCodeAt(0), ...Buffer.from(mid.slice(1), "hex")];
+function moreCompactGroup(id: string, rev: bigint) {
+  const types = ["1101", "1101", "1100", "00", "01", "1101", "100", "100", "01", "10100", "00", "10100", "01"].join("");
+  const bits = types.padEnd(Math.ceil(types.length / 8) * 8, "0");
+  const header = bits.match(/.{8}/g)!.map(byte => parseInt(byte, 2));
+  return Uint8Array.from([0x82, 0x02, 0, ...varint(header.length), ...header,
+    2, ...tableMid(alice), ...tableMid(group),
+    1, ...bitmap(1), ...bitmap(1), 0x1c, ...bitmap(1, 3, 20),
+    ...zig(rev), ...zig(26), ...bitmap(1, 2, 3, 4, 5, 10, 15),
+    0, 1, ...zig(2), ...rawString(id), ...zig(Date.now()), ...rawString("!ping"), ...zig(0)]);
+}
+const compactGroup = await decodeTalkPushPage(client, moreCompactGroup("tmc-fixture", largeRevision));
+const decodedGroup = compactGroup.operationResponse!.operations![0];
+assert.equal(decodedGroup.revision, largeRevision);
+assert.equal(decodedGroup.message?.to, group);
+assert.equal(decodedGroup.message?.text, "!ping");
+await assert.rejects(decodeTalkPushPage(client, new Uint8Array([0, 0, 0, 255, 255])));
+
+// 実LINEJSのConnManager・Conn・Thriftを利用。通信の代わりにHTTP/2 PUSHフレームを流す。
+const pushController = new AbortController(), pushGate = new ApiScheduler(pushController.signal, 2, 1);
+const checkpoints = new Map<string, string>(), seen = new Set<string>(), messages: CoreEvent[] = [];
+let unexpectedHttp = 0, squareHints = 0, fixtureFailure: unknown;
+let holdTalk = false, inStore = false, releaseStore!: () => void;
+const transportCore = {
+  checkpoint: (key: string) => checkpoints.get(key) ?? null,
+  priorityChats: () => [alice, group], // Talkの通知設定があってもSquare補助取得へ混ぜない。
+  submitBatchAsync: async (batch: ReceivedBatch) => {
+    if (holdTalk && batch.streamKey === "talk" && batch.events.length) {
+      inStore = true;
+      await new Promise<void>(resolve => { releaseStore = resolve; });
+      holdTalk = false;
+    }
+    let accepted = 0, duplicates = 0;
+    for (const event of batch.events) {
+      if (seen.has(event.eventId)) { duplicates++; continue; }
+      seen.add(event.eventId); messages.push(event); accepted++;
+    }
+    checkpoints.set(batch.streamKey, batch.checkpoint);
+    return { accepted, duplicates, actionsCreated: accepted };
+  },
+} as unknown as NativeCore;
+const pushClient = new BaseClient({ device: "DESKTOPWIN", fetch: async () => {
+  unexpectedHttp++; throw new Error("UnexpectedHttpSync");
+} });
+pushClient.authToken = "fixture";
+pushClient.talk.sync = async () => { unexpectedHttp++; throw new Error("UnexpectedHttpSync"); };
+const squarePage = (token: string) => ({ events: [], syncToken: token, continuationToken: "", subscription: { subscriptionId: 1, ttlMillis: 300000 } }) as Awaited<ReturnType<typeof pushClient.square.fetchMyEvents>>;
+pushClient.square.fetchMyEvents = async options => {
+  if (!options.syncToken) return squarePage("directory");
+  squareHints++;
+  return squarePage("oc-after-hint");
+};
+const squarePayload = () => pushClient.thrift.writeThrift([[12, 0, LINEStruct.FetchMyEventsResponse(squarePage("oc-start"))]], "fetchMyEvents", TCompactProtocol);
+const textPayload = (id: string, to: string, toType: "USER" | "GROUP", rev: bigint) => {
+  const operation: NestedArray = [[10, 1, rev], [8, 3, 26], [12, 20, LINEStruct.Message({
+    from: alice, to, toType, id, createdTime: Date.now(), contentType: "NONE", text: "!ping", contentMetadata: {},
+  })]];
+  const ops: NestedArray = [[15, 1, [12, [operation]]], [12, 3, [[10, 2, 99n]]], [12, 4, [[10, 2, 3n]]]];
+  return pushClient.thrift.writeThrift([[12, 0, [[12, 1, ops]]]], "sync", TCompactProtocol);
+};
+function frame(type: number, payload: Uint8Array) {
+  const result = new Uint8Array(payload.length + 3);
+  result[0] = payload.length >> 8; result[1] = payload.length; result[2] = type; result.set(payload, 3); return result;
+}
+function responseFrame(id: number, payload: Uint8Array) {
+  return frame(3, Uint8Array.from([0x80 | (id >> 8), id & 255, ...payload]));
+}
+type FixtureConnection = { emit(data: Uint8Array): void; close(): void };
+const connections: FixtureConnection[] = [];
+const pending: { conn: FixtureConnection; id: number; revision: string }[] = [];
+const transports: Promise<void>[] = [];
+(pushClient as unknown as { fetchPush: typeof pushClient.fetchPush }).fetchPush = async (input, init) => {
+  const req = new Request(input, init);
+  assert.equal(new URL(req.url).pathname, "/PUSH/1/subs");
+  assert.equal(new URL(req.url).searchParams.get("m"), "132"); // bit(3)+bit(8)
+  let output!: ReadableStreamDefaultController<Uint8Array>, ended = false;
+  const body = new ReadableStream<Uint8Array>({ start(c) { output = c; } });
+  const conn: FixtureConnection = {
+    emit(data) { if (!ended) output.enqueue(data); },
+    close() { if (!ended) { ended = true; output.close(); } },
+  };
+  connections.push(conn);
+  req.signal.addEventListener("abort", conn.close, { once: true });
+  transports.push((async () => {
+    const reader = req.body!.getReader();
+    try {
+      while (!ended) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        assert(value && value.length >= 3);
+        if (value[2] !== 2) continue;
+        const id = (value[3] << 8) | value[4], service = value[5];
+        if (service === 3) { conn.emit(responseFrame(id, squarePayload())); continue; }
+        assert.equal(service, 8);
+        const decoded = pushClient.thrift.readThrift(value.subarray(9), TCompactProtocol);
+        assert.equal(decoded._info.fname, "sync");
+        const request = pushClient.thrift.rename_thrift("sync_args", decoded.data).request;
+        assert.equal(request.count, 100);
+        pending.push({ conn, id, revision: String(request.lastRevision) });
+      }
+    } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+  })().catch(error => { fixtureFailure = error; conn.close(); }));
+  return new Response(body);
+};
+const pushTalk = new TalkReceiver(pushClient, transportCore, pushGate, pushController.signal, owner, true);
+const combined = new Receiver(pushClient, transportCore, pushGate, pushController.signal, undefined, undefined, pushTalk);
+const running = combined.run();
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 5000;
+  while (!check()) { if (fixtureFailure) throw fixtureFailure; assert(Date.now() < deadline, "PUSH fixture timeout"); await delay(5); }
+}
+try {
+  await until(() => pending.length === 1);
+  assert.equal(pending[0].revision, "0");
+  assert.equal(connections.length, 1);
+  // 通知がない間は接続内で待機。追加sign-onも通常HTTP取得も発生しない。
+  await delay(5500);
+  assert.equal(pending.length, 1); assert.equal(unexpectedHttp, 0); assert.equal(messages.length, 0);
+  connections[0].emit(frame(4, Uint8Array.from([0, 3, 0, 0, 0, 1])));
+  await until(() => squareHints === 1);
+  assert.equal(pending.length, 1); // OCの通知はTalk待機に妨げられない
+  holdTalk = true;
+  pending[0].conn.emit(responseFrame(pending[0].id, textPayload("wire-dm", owner, "USER", 1n)));
+  await until(() => inStore);
+  assert.equal(pending.length, 1);
+  assert.equal(JSON.parse(checkpoints.get("talk")!).revision, "0");
+  releaseStore();
+  await until(() => pending.length === 2 && messages.length === 1);
+  assert.equal(messages[0].chatId, alice);
+  assert.equal(pending[1].revision, "1");
+  pending[1].conn.emit(responseFrame(pending[1].id, moreCompactGroup("wire-group", largeRevision)));
+  await until(() => pending.length === 3 && messages.length === 2);
+  assert.equal(messages[1].chatId, group);
+  assert.equal(pending[2].revision, String(largeRevision));
+  assert.equal(JSON.parse(checkpoints.get("talk")!).revision, String(largeRevision));
+  assert.equal(connections.length, 1);
+  // 再接続時にも最後に永続化したrevisionから購読し直す。
+  connections[0].close();
+  await until(() => pending.length === 4 && connections.length === 2);
+  assert.equal(pending[3].revision, String(largeRevision));
+  pending[3].conn.emit(responseFrame(pending[3].id, moreCompactGroup("wire-group", largeRevision)));
+  await until(() => pending.length === 5 && pushTalk.metrics.duplicates === 1);
+  assert.equal(messages.length, 2); assert.equal(unexpectedHttp, 0);
+  assert.equal(pushTalk.metrics.frames, 3); assert.equal(pushTalk.metrics.transport, "push");
+  // Talk固有の不正応答でもOCを切断せず、同じ接続で保存位置から再購読する。
+  pending[4].conn.emit(responseFrame(pending[4].id, new Uint8Array([0, 0, 0, 255, 255])));
+  await until(() => pushTalk.metrics.errors === 1);
+  connections[1].emit(frame(4, Uint8Array.from([0, 3, 0, 0, 0, 2])));
+  await until(() => squareHints === 2 && pending.length === 6);
+  assert.equal(connections.length, 2); assert.equal(pending[5].revision, String(largeRevision));
+  assert.equal(unexpectedHttp, 0);
+} finally {
+  releaseStore?.();
+  pushController.abort();
+  await running.catch(error => { if (!pushController.signal.aborted) throw error; });
+  await Promise.all(transports);
+}
+assert.ifError(fixtureFailure);
 
 // 実SDKのTalk/Square RPCを偽transportで確認。実LINEには接続しない。
 const sendController = new AbortController(), sendGate = new ApiScheduler(sendController.signal, 2, 1);

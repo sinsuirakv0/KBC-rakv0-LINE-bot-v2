@@ -12,7 +12,7 @@ LINEJSは最新公開版を採用する。2026-12-20のnpm再確認で `3.6.14`�
 
 0.2コア・512MBで、多数のOpenChatのメッセージを取りこぼさず受信・処理し、API制限を避ける負荷制御と安定した応答・通知配送を実現する。応答時間と常時CPU使用率も計測して改善する。
 
-参加済みのOpenChat・個人チャット・通常グループを既定で利用可能とする。通常Talkでも検索・メディア・番号リプライ・通知を共通Coreで扱う。OC管理・OC会話ログとは分離する。[通常Talkの仕様と設定](apps/line/docs/TALK.md)。
+参加済みのOpenChat・個人チャット・通常グループを既定で利用可能とする。通常TalkもOCと同じHTTP/2 PUSH接続（service 8）を利用し、検索・メディア・番号リプライ・通知を共通Coreで扱う。OC管理・OC会話ログとは分離する。[通常Talkの仕様と設定](apps/line/docs/TALK.md)。
 
 コマンドprefixは `!` 。`!ping`・`!help`はtxtから読み込み、`!ut`・`!tut`・`!st`はID・名前検索、候補への番号リプライ、ut/tutのorigin・関連file・PNG/MP4/GIFのmotionに対応する。`!oc setup / join / leave / mute / kick / url / media / watch`も移植し、番号リプライで管理する。確認用 `!test-notify 5` も使える。`!` を既定、`o.` も別prefixとして受け付ける。
 

@@ -75,4 +75,4 @@ alltalkで過去履歴を取得中、!pingだけ応答し他OCのコマンドが
 
 ## 通常Talkの追加（2026-12-20）
 
-OC専用service 3 PUSHにはTalkのhandlerやcursorを混ぜない。通常TalkのSYNC4 HTTP long pollを1本だけ追加し、採用SDKのrequestCore経路で既存全RPC上限を共有する。互換が必要な場合はSYNC3を選択する。各ページ100件、最大256KiBのCore batch、暗号状態512トーク、5秒待ち・異常時最大30秒backoff。実環境でOCと同時利用時の負荷・受信遅延は未計測。[詳細](../../apps/line/docs/TALK.md)。
+利用者指定に従い、HTTP long poll案は不採用。LINEJS 3.6.14の既定[3, 8]で、既存HTTP/2 /PUSH接続のOC service 3とTalk service 8を共存させる。Talkはサーバーのsync sign-on応答を待ち、ページをCoreに永続化してから次のsign-onを送る。OCは従来どおりpush hintで取得する。認証・cursor・handlerを区分し、Talkの通信は常時1要求、各ページ100件、最大256KiBのCore batch、暗号状態512トーク。Talk固有エラーは接続内で最大30秒backoff（共通rate limit待ちを除く）し、OCを止めない。認証・Core保存障害は既存復旧経路へ渡す。実環境での負荷・受信遅延は未計測。[詳細](../../apps/line/docs/TALK.md)。

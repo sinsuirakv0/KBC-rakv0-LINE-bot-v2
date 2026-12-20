@@ -126,4 +126,4 @@ Protocol v22のRuntimeMonitorは既存60秒metrics Timerへ接続し、cgroup CP
 
 ## 通常Talk（2026-12-20）
 
-個人u・グループc・旧ROOM rの受信と配送を追加。OC PUSHを変更せず、TalkReceiverがSYNC4（設定でSYNC3）を独立取得し、既存のAPI Scheduler・Core・Outboxを共有する。[通信・E2EE・配送仕様](TALK.md)。
+個人u・グループc・旧ROOM rの受信と配送を追加。OCのHTTP/2 PUSH接続に、LINEJS既定のservice 8購読を追加。TalkReceiverはPUSHフレームを永続化してから次のsign-onを送る。周期HTTP取得は行わず、Core・Outbox・API Schedulerを共有する。[通信・E2EE・配送仕様](TALK.md)。

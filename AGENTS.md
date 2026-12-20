@@ -22,7 +22,7 @@
 - 参加済みのOpenChat・個人チャット・通常グループを既定で利用可能とする。TalkではOC固有の管理・会話ログ保存を行わない。
 - コマンドprefixは `!` を既定とし、`o.` も同じコマンドの別prefixとして受け付ける。例: `!ping` / `o.ping`。
 - 第一段階は、多OCでの受信取りこぼし防止、通知の自律配送、全APIの負荷制御を最優先にする。
-- OCの基本受信方式はPUSH、通常Talkは独立したSYNC4（互換設定でSYNC3）。同じcursorの取得は直列、独立したトークの取得・Command・配送は有限並列にする。補助取得は不足する情報と必要なトークへ限定する。
+- OCと通常Talkは1本のHTTP/2 PUSH接続（service 3 / 8）で受信する。通常Talkに周期HTTP取得を作らない。同じcursorの取得は直列、独立したトークの取得・Command・配送は有限並列にする。補助取得は不足する情報と必要なトークへ限定する。
 - BotロジックはRust Coreへ置き、TypeScriptはLINEJSの通信・認証・入出力を扱うAdapterとする。
 - LINEJSは最新公開版を使う。実装開始・依存更新時に公開版を再確認し、採用versionとlockを記録する。旧版用の独自パッチは採用版で必要性を確認してから扱う。
 - LINEJS / Node.jsのオブジェクトをRust Coreへ渡さず、version付きProtocolを使う。
