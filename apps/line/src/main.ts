@@ -9,6 +9,7 @@ import { SearchDataUpdater } from "./adapter/search-data.js";
 import { ApiScheduler, authenticationFailed, errorCode, installApiScheduler } from "./adapter/api.js";
 import { LineRecovery } from "./adapter/recovery.js";
 import { Receiver } from "./adapter/receiver.js";
+import { TalkReceiver } from "./adapter/talk.js";
 import { deliverAction } from "./adapter/delivery.js";
 import { createCore, type NativeCore } from "./protocol/native.js";
 import { RuntimeMonitor } from "./adapter/runtime.js";
@@ -95,6 +96,7 @@ async function main(): Promise<void> {
   const recovery = new LineRecovery(client, gate, controller.signal, () => storage.flush());
   let core: NativeCore | undefined;
   let receiver: Receiver | undefined;
+  let talk: TalkReceiver | undefined;
   let logs: LogSync | undefined;
   const connectionState = () => recovery.blocked ? recovery.state : receiver?.status ?? "starting";
   const monitor = new RuntimeMonitor(gate, QUERY_WORKERS, DELIVERY_WORKERS,
@@ -116,7 +118,7 @@ async function main(): Promise<void> {
     const healthy = started && !controller.signal.aborted && receiver?.status === "receiving";
     response.writeHead(request.url === "/health" ? (healthy ? 200 : 503) : 404, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ state: connectionState(), core: core?.stats(), api: gate.metrics,
-      receiver: receiver?.metrics, recovery: recovery.snapshot(), deliveries, backup: persistence?.metrics,
+      receiver: receiver?.metrics, talk: talk?.metrics, recovery: recovery.snapshot(), deliveries, backup: persistence?.metrics,
       logs: logs?.metrics, searchData: searchData.metrics,
       runtime: monitor.snapshot(), rssBytes: process.memoryUsage().rss, uptimeSeconds: process.uptime() }));
   });
@@ -128,7 +130,7 @@ async function main(): Promise<void> {
   const metricsTimer = setInterval(() => {
     void monitor.refresh().then(() => {
       console.log(JSON.stringify({ kind: "metrics", state: connectionState(), core: core?.stats(), api: gate.metrics,
-        receiver: receiver?.metrics, recovery: recovery.snapshot(), deliveries, runtime: monitor.snapshot(),
+        receiver: receiver?.metrics, talk: talk?.metrics, recovery: recovery.snapshot(), deliveries, runtime: monitor.snapshot(),
         cpuCorePercent: monitor.snapshot().cpuCorePercent, searchData: searchData.metrics, memory: process.memoryUsage() }));
     }).catch(error => console.error(JSON.stringify({ kind: "runtimeMetricsFailure", code: errorCode(error) })));
   }, 60000);
@@ -163,6 +165,10 @@ async function main(): Promise<void> {
     startup("initialize-receiver");
     const directory = new SquareDirectory(client);
     receiver = new Receiver(client, core, gate, controller.signal, directory, recovery);
+    const talkEnabled = integerSetting("LINE_TALK_ENABLED", 1, 0, 1) === 1;
+    const talkProtocol = integerSetting("LINE_TALK_SYNC_PROTOCOL", 4, 3, 4) as 3 | 4;
+    talk = new TalkReceiver(client, core, gate, controller.signal, client.profile.mid, talkEnabled, talkProtocol);
+    const talkRouting = talk.routing;
     const activeCore = core;
     if (persistence && process.env.OC_LOGS_ENABLED === "1") logs = new LogSync(activeCore, persistence);
     startup("initial-core-backup");
@@ -177,14 +183,14 @@ async function main(): Promise<void> {
         if (controller.signal.aborted) return;
         const queuedMs = Date.now() - action.createdAtMs;
         if (action.type === "sendMessage") deliveries.maxQueueWaitMs = Math.max(deliveries.maxQueueWaitMs, queuedMs);
-        const { status, code } = await deliverAction(client, activeCore, gate, action, directory);
+        const { status, code } = await deliverAction(client, activeCore, gate, action, directory, talkRouting);
         deliveries[status]++;
         console.log(JSON.stringify({ kind: "delivery", operation: action.type, status, code, queueWaitMs: queuedMs }));
       }
     };
     startup("run-workers");
     started = true;
-    tasks.push(receiver.run(), ...Array.from({ length: DELIVERY_WORKERS }, () => deliver()),
+    tasks.push(receiver.run(), talk.run(), ...Array.from({ length: DELIVERY_WORKERS }, () => deliver()),
       ...Array.from({ length: QUERY_WORKERS }, () => deliver(true)), activeCore.runMediaJobs(), activeCore.runStoreMonitors());
     tasks.push(searchData.run(controller.signal));
     if (persistence) tasks.push(persistence.run(activeCore, controller.signal));

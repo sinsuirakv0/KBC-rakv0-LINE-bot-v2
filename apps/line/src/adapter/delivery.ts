@@ -3,9 +3,16 @@ import type { CoreAction, NativeCore } from "../protocol/native.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { ApiScheduler, errorCode, squareRequestRejected, type SendAttempt } from "./api.js";
 import { SquareDirectory, messageMetadata } from "./square.js";
+import { isTalkChat, type TalkRouting } from "./talk.js";
 
-export async function deliverAction(client: BaseClient, core: NativeCore, gate: ApiScheduler, action: CoreAction, directory?: SquareDirectory): Promise<{ status: "sent" | "failed" | "unknown" | "queued"; code: string }> {
+export async function deliverAction(client: BaseClient, core: NativeCore, gate: ApiScheduler, action: CoreAction, directory?: SquareDirectory, talk?: TalkRouting): Promise<{ status: "sent" | "failed" | "unknown" | "queued"; code: string }> {
   if (action.type === "prepareMedia") throw new Error("InternalActionReachedAdapter");
+  const normalTalk = isTalkChat(action.chatId);
+  if (normalTalk && (!talk?.enabled || action.type === "ocApi")) {
+    const code = action.type === "ocApi" ? "OcOnlyAction" : "TalkDisabled";
+    core.completeAction({ actionId: action.actionId, status: "failed", code });
+    return { status: "failed", code };
+  }
   if (action.type === "ocApi") {
     const service = directory ?? new SquareDirectory(client);
     const read = ["context", "member", "chats", "members", "joinedChats", "inspect", "reactions", "history"].includes(action.request.type);
@@ -57,14 +64,17 @@ export async function deliverAction(client: BaseClient, core: NativeCore, gate: 
   if (message?.attachment && !bytes) return { status: "queued", code: "MediaUnavailable" };
   if (message?.imageUrl && !bytes) return { status: "queued", code: "ImageUnavailable" };
   let storeError: unknown;
-  const attempt: SendAttempt = { started: false, method: message ? bytes ? "uploadMedia" : message.threadRootId ? "sendSquareThreadMessage" : "sendMessage" : "destroyMessage", beforeSend: () => {
+  const encrypted = normalTalk && talk!.encrypted(action.chatId);
+  const attempt: SendAttempt = { started: false, method: message
+    ? bytes && (!normalTalk || encrypted) ? "uploadMedia" : !normalTalk && message.threadRootId ? "sendSquareThreadMessage" : "sendMessage"
+    : normalTalk ? "unsendMessage" : "destroyMessage", beforeSend: () => {
     try { core.markSending(action.actionId); }
     catch (error) { storeError = error; throw error; }
   } };
   let code = "OK";
   let messageId: string | undefined;
   let threadMid: string | undefined;
-  if (message?.threadRootId) {
+  if (message?.threadRootId && !normalTalk) {
     try { threadMid = await resolveThread(client, message.chatId, message.threadRootId); }
     catch (error) {
       const code = errorCode(error);
@@ -79,9 +89,33 @@ export async function deliverAction(client: BaseClient, core: NativeCore, gate: 
         const media = action.attachment;
         const blob = new Blob([Uint8Array.from(bytes)], { type: media?.contentType ?? "image/png" });
         const kind = (media?.kind ?? "image") as "image" | "gif" | "video" | "file";
-        const uploaded = await gate.withSendAttempt(attempt, () => gate.run("uploadMedia", () => client.obs.uploadObjTalk(action.chatId, kind, blob, undefined,
-          media?.fileName ?? new URL(action.imageUrl!).pathname.split("/").at(-1), media?.durationMs)));
-        messageId = uploaded.objId;
+        const fileName = media?.fileName ?? new URL(action.imageUrl!).pathname.split("/").at(-1);
+        if (normalTalk && encrypted) {
+          const sent = await gate.withSendAttempt(attempt, () => gate.run("uploadMedia", () =>
+            client.obs.uploadMediaByE2EE({ to: action.chatId, oType: kind, data: blob, filename: fileName, durationMs: media?.durationMs })));
+          messageId = sent.id;
+        } else if (normalTalk) {
+          // Talkの平文メディアは先にMessageを作って、返ったIDをOBSのoidに指定する。
+          const contentType = kind === "video" ? "VIDEO" : kind === "file" ? "FILE" : "IMAGE";
+          const sent = await gate.withSendAttempt(attempt, () => client.talk.sendMessage({ to: action.chatId, contentType,
+            contentMetadata: { ...(kind === "file" ? { FILE_NAME: fileName ?? "file", FILE_SIZE: String(blob.size) } : {}),
+              ...(media?.durationMs ? { DURATION: String(media.durationMs) } : {}) }, e2ee: false }));
+          if (!sent.id) throw new Error("MissingSentMessageId");
+          await gate.withSendAttempt(attempt, () => gate.run("uploadMedia", () => client.obs.uploadObjTalk(action.chatId, kind, blob, sent.id,
+            fileName, media?.durationMs)));
+          messageId = sent.id;
+        } else {
+          const uploaded = await gate.withSendAttempt(attempt, () => gate.run("uploadMedia", () =>
+            client.obs.uploadObjTalk(action.chatId, kind, blob, undefined, fileName, media?.durationMs)));
+          messageId = uploaded.objId;
+        }
+        if (!messageId) throw new Error("MissingSentMessageId");
+      } else if (normalTalk) {
+        // OCのスレッドはTalkでは親メッセージへの通常リプライにする。
+        const sent = await gate.withSendAttempt(attempt, () => client.talk.sendMessage({ to: action.chatId,
+          text: action.text, relatedMessageId: action.threadRootId || action.relatedMessageId || undefined,
+          contentMetadata: messageMetadata(action.mention, action.emojis), e2ee: encrypted ? true : undefined }));
+        messageId = sent.id;
         if (!messageId) throw new Error("MissingSentMessageId");
       } else {
         const sent = action.threadRootId ? await gate.withSendAttempt(attempt, async () => {
@@ -96,6 +130,9 @@ export async function deliverAction(client: BaseClient, core: NativeCore, gate: 
         messageId = sent.createdSquareMessage?.message?.id;
         if (!messageId) throw new Error("MissingSentMessageId");
       }
+    } else if (normalTalk) {
+      // 共通Coreが生成したBot自身の候補一覧の清掃だけを送信取消する。
+      await gate.withSendAttempt(attempt, () => client.talk.unsendMessage({ messageId: action.messageId }));
     } else {
       await gate.withSendAttempt(attempt, () => client.square.destroyMessage({ squareChatMid: action.chatId, messageId: action.messageId }));
     }
@@ -103,6 +140,13 @@ export async function deliverAction(client: BaseClient, core: NativeCore, gate: 
   } catch (error) {
     code = errorCode(error);
     if (!attempt.started) {
+      const sdkCode = String((error as { code?: unknown } | null)?.code ?? "");
+      if (normalTalk && /E2EE|KEY_NOT_FOUND|NO_KEY|Invalid[ _]?Mid/i.test(code + sdkCode)) {
+        code = "TalkE2EEUnavailable";
+        if (storeError) throw storeError;
+        core.completeAction({ actionId: action.actionId, status: "failed", code });
+        return { status: "failed", code };
+      }
       core.retryAction(action.actionId, 1000);
       if (storeError) throw storeError;
       if (code === "SendBoundaryNotReached") throw error;

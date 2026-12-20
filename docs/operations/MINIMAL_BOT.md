@@ -197,3 +197,7 @@ build、型検査、3種類のSmoke、Clippy、BOM / LF / 資料リンク検査�
 ## 2026-10-09：bot statusの拡充（本番未配備）
 
 Protocol v22のNative/Adapterを同時に更新する。DockerfileがNorthflankのNF_GIT_BRANCH / NF_GIT_SHAビルド引数を稼働時のBOT_BUILD_BRANCH / BOT_BUILD_COMMITへ渡すため、新しくビルドしたimageからbranchと短縮commitを表示できる。注入されなかった値は未取得。資源計測は毎分・上限はcgroupから取得し、0.2コア/512MBをコードへ固定しない。追加secret・ディスク・LINE APIは不要。[計測範囲・検証と未確認点](../../apps/line/docs/RUNTIME_STATUS.md)。
+
+## 2026-12-20 通常Talk対応
+
+LINEJS 3.6.14、`LINE_TALK_ENABLED=1`（既定）、`LINE_TALK_SYNC_PROTOCOL=4`（既定）。通常Talkの追加認証情報は要求しないが、Letter Sealingに有効なE2EE鍵が必要な場合がある。起動後に個人・グループ・OCで !ping、!ut、番号リプライを確認する。health / 定期メトリクスの talk.state / accepted / decryptFailures / errors を確認する。SYNC4に問題があれば3へ切替、通常Talkを切戻す場合は LINE_TALK_ENABLED=0。OCは従来経路で継続する。[詳細](../../apps/line/docs/TALK.md)。

@@ -107,3 +107,7 @@ niseclubは組込みコマンドとして予約し、help/niseclub.txtを必須�
 
 
 2026-10-17: ut/tut/stの標準リンクをKBCへ変更し、末尾jdbで従来リンクを選択する。関数・ID対応・選択時の保持はdocs/implementation/DATABASE_LINKS.md。
+
+## 通常Talk（2026-12-20）
+
+個人・グループ・旧ROOMでも共通の検索・help・番号リプライ・媒体・期限通知・skdを使用する。!id は me / talk / message / reply に対応し、!oc / !bot / !test はOC限定。!pushsetting は現在トークの通知設定のみを参加者が操作できる。skdの子投稿は通常リプライで配送する。[仕様](../../../../../apps/line/docs/TALK.md)。
