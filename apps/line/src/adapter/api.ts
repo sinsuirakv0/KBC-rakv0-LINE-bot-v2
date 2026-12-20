@@ -168,7 +168,7 @@ async function checkRateLimit(response: Response, gate: ApiScheduler): Promise<R
   throw Object.assign(new Error("HttpRateLimit"), { code: "429", rateLimitHandled: true });
 }
 
-export function installApiScheduler(client: BaseClient, gate: ApiScheduler, signal: AbortSignal): void {
+export function installApiScheduler(client: BaseClient, gate: ApiScheduler, signal: AbortSignal, requestTimeoutMs = 15000): void {
   // 3.6.14配布物で確認した内部境界。LEGY・通常RPCとも、本文の処理完了まで枠を保持する。
   const request = client.request as unknown as { requestCore: (...args: unknown[]) => Promise<unknown> };
   if (typeof request.requestCore !== "function") throw new Error("UnsupportedLinejsRequest");
@@ -183,7 +183,7 @@ export function installApiScheduler(client: BaseClient, gate: ApiScheduler, sign
     // reqseq保存・API待機・Thrift/LEGYの準備が終わった実transportの直前。
     gate.beforeFetch();
     const response = await checkRateLimit(await nativeFetch(new Request(request, {
-      signal: AbortSignal.any([request.signal, signal, AbortSignal.timeout(15000)]),
+      signal: AbortSignal.any([request.signal, signal, AbortSignal.timeout(requestTimeoutMs)]),
     })), gate);
     await gate.checkUploadResponse(response);
     return response;

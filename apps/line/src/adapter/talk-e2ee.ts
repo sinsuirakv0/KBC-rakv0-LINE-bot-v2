@@ -32,6 +32,12 @@ function keyBytes(value: unknown): Buffer | undefined {
   return bytes.length === 32 ? bytes : undefined;
 }
 
+function sameWireId(value: unknown, id: number): boolean {
+  if (typeof value !== "number" && typeof value !== "string") return false;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= -0x80000000 && n <= 0xffffffff && (n >>> 0) === id;
+}
+
 function storedRecord(value: unknown): KeyRecord | undefined {
   try {
     const record = JSON.parse(String(value)) as KeyRecord;
@@ -86,10 +92,10 @@ export class TalkDecryptor {
             if (!record) continue;
             const priv = keyBytes(record.privKey)!, pub = keyBytes(record.pubKey)!;
             if (!this.client.e2ee.verifyE2EEKeyPair(priv, pub)) continue;
-            if (String(record.keyId) !== String(receiverKeyId)) {
+            if (!sameWireId(record.keyId, receiverKeyId)) {
               // 別世代として記録された秘密鍵はサーバー登録公開鍵との一致が必要。
               const registered = await this.client.talk.getE2EEPublicKeys();
-              if (!registered.some(key => Number(key.keyId) === receiverKeyId && key.keyData && Buffer.from(key.keyData).equals(pub))) continue;
+              if (!registered.some(key => sameWireId(key.keyId, receiverKeyId) && key.keyData && Buffer.from(key.keyData).equals(pub))) continue;
             }
             if (!keys.some(key => key.priv.equals(priv))) keys.push({ priv, record });
           }
@@ -109,12 +115,12 @@ export class TalkDecryptor {
         // 旧版のIDだけの公開鍵cacheは別ユーザーと衝突する可能性があるため再利用しない。
         let peer: Awaited<ReturnType<BaseClient["talk"]["getE2EEPublicKey"]>>;
         try {
-          peer = await this.client.talk.getE2EEPublicKey({ mid: raw.from, keyVersion: 1, keyId: senderKeyId });
+          peer = await this.client.talk.getE2EEPublicKey({ mid: raw.from, keyVersion: 1, keyId: senderKeyId | 0 });
         } catch (lookupError) {
           if (retryTalkError(lookupError)) throw lookupError;
           throw new Error("MissingTalkPeerKey");
         }
-        if (!peer || Number(peer.keyId) !== senderKeyId || !peer.keyData) throw new Error("MissingTalkPeerKey");
+        if (!peer || !sameWireId(peer.keyId, senderKeyId) || !peer.keyData) throw new Error("MissingTalkPeerKey");
         const publicKey = Buffer.from(peer.keyData);
         if (publicKey.length !== 32) throw new Error("MissingTalkPeerKey");
 
@@ -126,8 +132,8 @@ export class TalkDecryptor {
           if (typeof decoded.text !== "string") throw new Error("InvalidTalkPlaintext");
           // AES-GCMの認証成功後だけcacheを修復。秘密鍵の新規登録・暗号解除・世代の変更はしない。
           await this.client.storage.set(`e2eePublicKeys:${raw.from}:${senderKeyId}`, publicKey.toString("base64"));
-          if (personal && record && (!exact || exact.privKey !== record.privKey || String(exact.keyId) !== String(receiverKeyId))) {
-            await this.client.e2ee.saveE2EESelfKeyDataByKeyId(receiverKeyId, { ...record, keyId: receiverKeyId });
+          if (personal && record && (!exact || exact.privKey !== record.privKey || !sameWireId(exact.keyId, receiverKeyId))) {
+            await this.client.e2ee.saveE2EESelfKeyDataByKeyId(receiverKeyId, { ...record, keyId: receiverKeyId | 0 });
           }
           this.recovered++;
           return { ...message, text: decoded.text };

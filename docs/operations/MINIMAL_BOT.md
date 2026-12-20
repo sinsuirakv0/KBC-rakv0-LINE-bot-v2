@@ -23,7 +23,7 @@ npm run smoke:commands
 
 `npm run build`はProtocol型生成、Native release build、TypeScript buildの順。`scripts/native.cjs`はWindowsのNode dynamic symbol対応と必要なlibunwindのコピーも行う。DockerfileはLinuxで同じNativeとTSをbuildし、実行時はnodeユーザーを使う。ローカルDocker Engineは未利用。Northflankで旧版091d981のLinuxイメージbuild成功を確認した。
 
-旧Botと受信Probeを停止してから、旧認証ストレージを機密ファイルとして`storage/auth.json`へコピーする。同じ`LINE_DEVICE`を使い、`.env.example`を`.env`へコピーして`LINE_OLD_BOT_STOPPED=1`にする。保存済み`.auth`があればLINE_AUTH_TOKENは不要。新規QR・passwordログインは実装していない。
+旧Botと受信Probeを停止してから、旧認証ストレージを機密ファイルとして`storage/auth.json`へコピーする。同じ`LINE_DEVICE`を使い、`.env.example`を`.env`へコピーして`LINE_OLD_BOT_STOPPED=1`にする。保存済み`.auth`があればLINE_AUTH_TOKENは不要。新規QRログインは実装していない。Talk鍵の復旧用に明示指定の1回限りのpassword E2EE再ログインを追加した（末尾参照）。
 
 ```sh
 npm start
@@ -206,3 +206,8 @@ LINEJS 3.6.14、`LINE_TALK_ENABLED=1`（既定）。通常TalkはOCと同一HTTP
 ### 通常Talkの復号と認証退避
 
 2026-12-20、本番のPUSH受信成功・復号失敗を受け、[通常Talk](../../apps/line/docs/TALK.md) の復旧と失敗分類を追加した。ログの `talk.decryptRecovered`、`decryptFailureReasons`、`lastDecryptError` を確認する。秘密鍵の変更をsequence予約やtoken変更とは独立に検出し、既存の非公開GitHubへの暗号化認証退避を実行する。公開鍵cacheのみの変更では追加のGitHub書込を行わない。元の鍵を削除したり、暗号化を解除したりしない。実アカウントでは新規 !ping を送って確認する。
+
+
+### MissingTalkSelfKeyの復旧手順
+
+まず再配備のみ行い、`kind=talk-key-recovery` のstateとverified/restored/currentAvailableを確認し、個人トークで新規 !ping を送る。旧バックアップから鍵だけ照合して復元するので環境変数の変更は不要。まだ動かない場合、LINEアカウントの認証情報を非公開の環境変数で確認した上で、LINE_E2EE_RELOGIN_REQUEST に未使用の任意ID（英数字・ハイフン・アンダースコア、1〜64桁）を設定し再起動する。LINE_EMAIL、LINE_PASSWORD、LINE_LOGIN_PIN（自分で決めた6桁）を設定。PIN要求時は本人のLINEアプリに設定PINを入力。実ログにはPIN、メール、パスワード、鍵、tokenを出さない。state: adopted なら保存成功、もう一度 !ping を送る。already-attempted は同一ID済み、missing-login-settings は設定不足、keychain-unavailable は新しい鍵が照合できなかった、owner-mismatch はアカウントが違う、login-failed は認証・通信等失敗。成功・失敗後はLINE_E2EE_RELOGIN_REQUESTを空に戻す。保存済みtokenのログイン自体ができない場合はこの経路を開始できない。既存sessionが失効する場合があるため、自動で再ログインしない。通常Talkの周期取得は追加しない。

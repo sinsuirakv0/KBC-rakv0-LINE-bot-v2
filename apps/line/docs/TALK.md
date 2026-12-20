@@ -46,3 +46,14 @@
 - `talk.decryptRecovered`、`talk.decryptFailureReasons`、`talk.lastDecryptError` と初回種別ごとの `kind=talk-decrypt-failure` を追加。カテゴリ例: authenticationTagMismatch、MissingTalkSelfKey、MissingTalkPeerKey、MissingTalkGroupKey。本文・MID・key ID・鍵・SDK生エラーは出力しない。秘密鍵が実際に消失している場合は元の鍵の正当な復元または再ログインが必要。再配備後の新規メッセージで確認する。
 - 実LINEJSのX25519/AES-GCMで作った暗号化 !ping をTCompact個人・TMoreCompactグループのmock PUSHへ流す。BOMを含むbinary、旧世代公開鍵の再取得、誤cacheと旧自己鍵の修復、一時通信エラー再試行、改ざんされた暗号文の拒否、Core受付後の再購読を検証。実アカウントでの復号可否は未確認。
 
+
+
+### 2026-12-20: MissingTalkSelfKeyからの復旧
+
+本番902c3a1の再配備後に `MissingTalkSelfKey` を確認。SDKの受信鍵指定に対して保存されたID別とMID別の鍵が利用できていない。旧3.1.4のdecryptKeyChainは複数エントリでも先頭[0]の鍵を取り出してログイン応答のkey IDで保存する。3.6.14は各エントリのIDで保存・検証する。実際に失われた秘密鍵は公開鍵から復元できない。
+
+- token login後・worker開始前に `recoverTalkKeys` を1回実行。現在のAuthStorageと旧Botの暗号化GitHubバックアップ（LINE_STORAGE_GITHUB_PATH）から自己鍵候補だけを読み、X25519で秘密鍵から公開鍵を導出する。サーバーから取得した自己登録公開鍵に一致した鍵だけを正しいIDへ修復。旧token・refresh・sequence・他アカウントの鍵はコピーしない。旧バックアップは変更しない。
+- 最新鍵が確認できればMID別名も更新する。negotiate(self)が失敗した場合はSDK本来の登録順で検証済み鍵を選び、全世代を照合できない時は `registered-key-only` とする。保存は一括atomic・既存暗号化退避を使用。
+- `kind=talk-key-recovery` の state、localCandidates、legacyCandidates、registered、verified、restored、currentAvailable で確認。MIDや鍵、tokenは出さない。秘密鍵がないときは自動再ログインしない。PUSHとOC受信は変更なし。
+- 利用者が明示した場合のみ `LINE_E2EE_RELOGIN_REQUEST` と既存の `LINE_EMAIL` / `LINE_PASSWORD` / 6桁の `LINE_LOGIN_PIN` でLINEJSのpassword E2EE loginを1回試行する。実行IDは暗号化退避に記録し、同じIDの再起動では再試行しない。既存tokenのprofile確認後に一時MemoryStorageで新しい認証を行い、同一MID・サーバー登録鍵の確認後だけtoken・refresh・鍵をまとめて保存。旧sequenceは保持。PIN要求はcodeを出さず状態のみ。最大2分・常時worker開始前、失敗時は新tokenを保存しない。
+- 既存セッションがサーバーから失効される可能性があるため再ログインは利用者が明示して実施。実LINE接続・PIN操作の確認は未実施。操作後は実行IDを空に戻す。必要な再試行は新しいIDを明示する。鍵がなければE2EE対応の正規ログインが必要であり暗号化を解除しない。

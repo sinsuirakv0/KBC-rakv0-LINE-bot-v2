@@ -3,6 +3,8 @@ import { BaseClient, type Device } from "@evex/linejs/base";
 import { resolve } from "node:path";
 import { createServer } from "node:http";
 import { AuthStorage } from "./adapter/storage.js";
+import { recoverTalkKeys } from "./adapter/talk-keys.js";
+import { reloginTalkIfRequested } from "./adapter/talk-relogin.js";
 import { GitHubPersistence } from "./adapter/persistence.js";
 import { LogSync } from "./adapter/logs.js";
 import { SearchDataUpdater } from "./adapter/search-data.js";
@@ -152,6 +154,15 @@ async function main(): Promise<void> {
     controller.signal.throwIfAborted();
     await storage.flush();
     if (!client.profile?.mid) throw new Error("MissingAccountOwner");
+    const talkEnabled = integerSetting("LINE_TALK_ENABLED", 1, 0, 1) === 1;
+    if (talkEnabled) {
+      startup("recover-talk-keys");
+      const result = await recoverTalkKeys(client, storage, client.profile.mid, persistence);
+      console.log(JSON.stringify({ kind: "talk-key-recovery", ...result }));
+      const relogin = await reloginTalkIfRequested(client, storage, client.profile.mid, controller.signal,
+        integerSetting("LINE_API_INTERVAL_MS", 250, 100, 5000));
+      if (relogin !== "not-requested") console.log(JSON.stringify({ kind: "talk-e2ee-relogin", state: relogin }));
+    }
     startup("initialize-core");
     core = createCore({ databasePath, ownerId: client.profile.mid, restoredFromBackup,
       logsEnabled: Boolean(persistence) && process.env.OC_LOGS_ENABLED === "1",
@@ -164,7 +175,6 @@ async function main(): Promise<void> {
       motionRemoteSecret: process.env.MOTION_REMOTE_SECRET?.trim() || undefined }, () => monitor.snapshot());
     startup("initialize-receiver");
     const directory = new SquareDirectory(client);
-    const talkEnabled = integerSetting("LINE_TALK_ENABLED", 1, 0, 1) === 1;
     talk = new TalkReceiver(client, core, gate, controller.signal, client.profile.mid, talkEnabled);
     receiver = new Receiver(client, core, gate, controller.signal, directory, recovery, talk);
     const talkRouting = talk.routing;

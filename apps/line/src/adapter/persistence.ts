@@ -6,6 +6,7 @@ import { createGzip, gunzipSync } from "node:zlib";
 import { setTimeout as delay } from "node:timers/promises";
 import type { NativeCore } from "../protocol/native.js";
 import { errorCode } from "./api.js";
+import { ownKeyEntries, RELOGIN_REQUEST_KEY } from "./storage.js";
 
 type AuthData = Record<string, string | number | boolean | null | object>;
 const MAX_REMOTE_BYTES = 16 * 1024 * 1024;
@@ -144,10 +145,21 @@ export class GitHubPersistence {
     let auth: AuthData = {};
     if (remoteAuth) auth = JSON.parse(this.decrypt(remoteAuth).toString("utf8"));
     this.high = this.sequences(auth);
+    // remote書込み直後・local rename前に停止しても、再ログインの実行IDを再利用しない。
+    const requests = (data: AuthData): string[] => {
+      const value = data[RELOGIN_REQUEST_KEY];
+      if (typeof value !== "string") return [];
+      const parsed = JSON.parse(value);
+      if (!Array.isArray(parsed) || parsed.some(id => typeof id !== "string")) throw new Error("InvalidReloginRequests");
+      return parsed;
+    };
+    const remoteRequests = requests(auth);
     let local: AuthData | undefined;
     try { local = JSON.parse(await readFile(this.authPath, "utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     if (local) auth = local;
+    const reloginRequests = [...new Set([...requests(auth), ...remoteRequests])].slice(-16);
+    if (reloginRequests.length) auth[RELOGIN_REQUEST_KEY] = JSON.stringify(reloginRequests);
     const current = this.sequences(auth);
     for (const [name, value] of Object.entries(this.high)) current[name] = Math.max(value, current[name] ?? 0);
     auth.reqseq = JSON.stringify(current);
@@ -166,6 +178,20 @@ export class GitHubPersistence {
     return true;
   }
 
+  // v2の認証やsequenceを巻き戻さず、旧Botの暗号化退避から自己鍵候補だけを読む。
+  async readLegacyTalkKeys(owner: string): Promise<{ state: string; entries: [string, unknown][] }> {
+    const path = process.env.LINE_STORAGE_GITHUB_PATH ?? "line-auth/storage.enc.json";
+    if (path === AUTH_PATH) return { state: "same-backup", entries: [] };
+    const encrypted = await this.readRemote(path);
+    if (!encrypted) return { state: "not-found", entries: [] };
+    const data = JSON.parse(this.decrypt(encrypted).toString("utf8")) as Record<string, unknown>;
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("InvalidLegacyAuthStorage");
+    const previousOwner = data["kbc.squareSyncOwnerMid"];
+    if (typeof previousOwner === "string" && previousOwner && previousOwner !== owner) return { state: "owner-mismatch", entries: [] };
+    // 所有者記録がない旧版でも、実際の登録公開鍵に一致したものだけが後段で採用される。
+    return { state: "loaded", entries: ownKeyEntries(data, owner) };
+  }
+
   async restoreSettings(permissionsPath: string, settingsPath: string): Promise<void> {
     for (const [remote, local] of [["settings/permissions.json", permissionsPath],
       ["moderation/oc-moderation-settings.json", settingsPath]]) {
@@ -181,7 +207,7 @@ export class GitHubPersistence {
     const sequences = this.sequences(data);
     // 秘密鍵の新規保存・修復をsequence予約やtoken更新とは独立に暗号化退避する。
     const fingerprint = createHash("sha256").update(JSON.stringify(Object.entries(data)
-      .filter(([key]) => key.startsWith("e2eeKeys:")).sort(([a], [b]) => a.localeCompare(b)))).digest("hex");
+      .filter(([key]) => key.startsWith("e2eeKeys:") || key === RELOGIN_REQUEST_KEY).sort(([a], [b]) => a.localeCompare(b)))).digest("hex");
     if (!force && data[".auth"] === this.authToken && fingerprint === this.selfKeyFingerprint &&
       Object.entries(sequences).every(([name, value]) => value <= (this.high[name] ?? -1))) return;
     const high = { ...this.high };

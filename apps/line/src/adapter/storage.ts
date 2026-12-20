@@ -2,6 +2,13 @@
 import { readFile, mkdir, open, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 
+// 自分のE2EE鍵だけを扱う。token、他ユーザーの公開鍵cache、グループ共有鍵は対象外。
+export function ownKeyEntries(data: Record<string, unknown>, owner: string): [string, unknown][] {
+  return Object.entries(data).filter(([key]) => key === `e2eeKeys:${owner}` || /^e2eeKeys:-?\d{1,10}$/.test(key)).slice(0, 160);
+}
+
+export const RELOGIN_REQUEST_KEY = "kbc.e2eeReloginRequests";
+
 export class AuthStorage extends BaseStorage {
   private data: Record<string, Storage["Value"]> = {};
   private queue: Promise<void> = Promise.resolve();
@@ -30,6 +37,39 @@ export class AuthStorage extends BaseStorage {
   }
   delete(key: string): Promise<void> { return this.save(data => { delete data[key]; }); }
   clear(): Promise<void> { return this.save(data => { for (const key of Object.keys(data)) delete data[key]; }); }
+  ownKeys(owner: string): [string, unknown][] { return ownKeyEntries(this.data, owner); }
+
+  async restoreVerifiedKeys(owner: string, keys: Record<string, string>): Promise<void> {
+    const entries = ownKeyEntries(keys, owner);
+    if (entries.length !== Object.keys(keys).length) throw new Error("InvalidTalkKeyRestore");
+    if (entries.every(([key, value]) => this.data[key] === value)) return;
+    // 照合済みの鍵をまとめて1回の暗号化退避・atomic書込にする。
+    await this.save(data => { for (const [key, value] of Object.entries(keys)) data[key] = value; });
+  }
+
+  async claimRelogin(request: string): Promise<boolean> {
+    const stored = this.data[RELOGIN_REQUEST_KEY];
+    const previous = typeof stored === "string" ? JSON.parse(stored) : [];
+    if (!Array.isArray(previous) || previous.some(value => typeof value !== "string")) throw new Error("InvalidReloginRequests");
+    if (previous.includes(request)) return false;
+    await this.set(RELOGIN_REQUEST_KEY, JSON.stringify([...previous.slice(-15), request]));
+    return true;
+  }
+
+  async adoptVerifiedLogin(owner: string, token: string, session: Record<string, Storage["Value"]>,
+    keys: Record<string, string>, email: string): Promise<void> {
+    if (!token || ownKeyEntries(keys, owner).length !== Object.keys(keys).length) throw new Error("InvalidVerifiedLogin");
+    // 同一アカウント・現行鍵の照合後だけ新しいtoken/refresh/鍵を一括保存。reqseqはそのまま。
+    await this.save(data => {
+      data[".auth"] = token;
+      for (const slot of ["refreshToken", "expire", `cert:${email}`]) {
+        if (session[slot] !== undefined) data[slot] = session[slot];
+        else delete data[slot];
+      }
+      for (const [slot, value] of Object.entries(keys)) data[slot] = value;
+    });
+  }
+
   async flush(): Promise<void> { await this.queue; if (this.failure) throw this.failure; }
   async migrate(storage: BaseStorage): Promise<void> {
     for (const [key, value] of Object.entries(this.data)) await storage.set(key, value);
