@@ -8,7 +8,7 @@
 - `TalkReceiver` は1要求・最大100 operationsの直列処理。即時空応答が連続する場合だけ250msの再購読抑制、Talk固有エラーは最大30秒backoff（共通rate limit待ちを除く）。認証エラーとCore保存障害は既存の復旧・停止経路に渡す。接続切断・終了時は待機をキャンセルし、未確定positionを進めない。
 - SDKの内部TMoreCompactデコーダを再利用し、instance内でI64精度・破損フレームの長さと深さを保護。受信フレームは既存1MiB上限。OC補助取得の対象にu/c/r MIDは入れない。
 - RECEIVE_MESSAGEのみ受け付け、u（個人）は送信者、c（通常グループ）とr（旧ROOM）は宛先をchatIdとする。Bot自身の送信は無視する。初回起動以前の履歴は実行しない。
-- Letter Sealingのtext chunksは `e2ee.decryptE2EEMessage` で復号する。鍵不足で復号不能なメッセージは計測してスキップするため、自動再処理されない。通信・認証系の一時エラーは取得を再試行する。
+- Letter Sealingのtext chunksは `TalkDecryptor` で正規化し、LINEJSの `e2ee.decryptE2EEMessage` で復号する。鍵の世代差・認証tagエラー時は下記の読み取り専用復旧を試す。それでも復号不能なメッセージは計測してスキップするため、自動再処理されない。通信・認証系の一時エラーは取得を再試行する。
 - prefix ! / o. または通常リプライの本文だけをCoreへ送る。その他の会話・添付はCoreやOCログへ渡さない。
 - `talk` checkpointに64bit revision（十進文字列）・global/individual revision・初回基準時刻・最大512件の暗号モードを保存。Core batch（最大100件か256KiB）と同じtransactionでcheckpointを進め、再取得はmessage IDで重複排除する。
 
@@ -34,3 +34,15 @@
 ### PUSH経路の追加検証
 
 実SDKのConnManager・Conn・Thriftを偽HTTP/2 transportで動かし、1接続・service 3/8購読、無通信5.5秒でTalkの追加sign-onとHTTP取得が0件、待機中のOC push hint、個人のTCompact応答、グループのTMoreCompact応答・64bit revision、Core受付完了後の再購読、切断→保存位置からの再接続・重複防止、Talk固有不正応答から同じ接続で回復を確認した。TypeScript build、smoke:talk / smoke:talk-core、および既存8種Smokeを再実行しすべて成功。
+
+
+### 2026-12-20: 本番Talk復号失敗への対応
+
+本番main 3b1499f4 のログで service 8のPUSH応答5回・operation 3件・復号失敗3件・Core受付0件を確認。negotiateE2EEPublicKeyのRPCは成功している。従ってprefixではなく復号段階が原因。実際の鍵の不一致、欠損、暗号文破損のどれかは従来の集計だけでは断定できない。
+
+- TMoreCompactの文字列判定時にUTF-8 BOMを失わず、binary chunkのbyte列を保持する。暗号化textのcontentType・versionをSDKへ正規化し、key IDの長さ等を検査する。
+- SDK 3.1.4と3.6.14を比較。公開鍵cacheは旧版のkey IDのみから現行のMID + key IDへ変更されている。旧形式の衝突を再導入しない。SDKのnegotiateは最新版の鍵を返すため、復号失敗時だけ `getE2EEPublicKey(mid, keyVersion=1, keyId)` で受信envelopeが指定する世代を読み取る。通常受信・PUSH間隔は変更しない。
+- 個人では自分のID別・MID別保存鍵を比較する。別IDで保存された秘密鍵は登録公開鍵に一致することを確認する。グループでは指定世代の保存済み共有鍵を利用する。spec 2のAES-GCM認証成功時だけcacheを修復する。修復は同じ鍵の組につき60秒に1回、最大128組。通信・認証系の一時エラーは制限を解除しcursor再試行へ渡す。新規鍵生成・登録・暗号化解除は復旧処理では行わない。
+- `talk.decryptRecovered`、`talk.decryptFailureReasons`、`talk.lastDecryptError` と初回種別ごとの `kind=talk-decrypt-failure` を追加。カテゴリ例: authenticationTagMismatch、MissingTalkSelfKey、MissingTalkPeerKey、MissingTalkGroupKey。本文・MID・key ID・鍵・SDK生エラーは出力しない。秘密鍵が実際に消失している場合は元の鍵の正当な復元または再ログインが必要。再配備後の新規メッセージで確認する。
+- 実LINEJSのX25519/AES-GCMで作った暗号化 !ping をTCompact個人・TMoreCompactグループのmock PUSHへ流す。BOMを含むbinary、旧世代公開鍵の再取得、誤cacheと旧自己鍵の修復、一時通信エラー再試行、改ざんされた暗号文の拒否、Core受付後の再購読を検証。実アカウントでの復号可否は未確認。
+

@@ -22,6 +22,7 @@ export async function writePrivateFile(path: string, data: string | Buffer): Pro
 export class GitHubPersistence {
   private high: Record<string, number> = {};
   private authToken: unknown;
+  private selfKeyFingerprint = "";
   private revision = "";
   private key: Buffer;
   readonly metrics = { backups: 0, failures: 0, lastBackupAt: 0, compressedBytes: 0 };
@@ -178,7 +179,10 @@ export class GitHubPersistence {
 
   async protectAuth(data: AuthData, force = false): Promise<void> {
     const sequences = this.sequences(data);
-    if (!force && data[".auth"] === this.authToken &&
+    // 秘密鍵の新規保存・修復をsequence予約やtoken更新とは独立に暗号化退避する。
+    const fingerprint = createHash("sha256").update(JSON.stringify(Object.entries(data)
+      .filter(([key]) => key.startsWith("e2eeKeys:")).sort(([a], [b]) => a.localeCompare(b)))).digest("hex");
+    if (!force && data[".auth"] === this.authToken && fingerprint === this.selfKeyFingerprint &&
       Object.entries(sequences).every(([name, value]) => value <= (this.high[name] ?? -1))) return;
     const high = { ...this.high };
     for (const [name, value] of Object.entries(sequences)) {
@@ -188,6 +192,7 @@ export class GitHubPersistence {
       "LINE認証とsequence予約を更新");
     this.high = high;
     this.authToken = data[".auth"];
+    this.selfKeyFingerprint = fingerprint;
   }
 
   async backup(core: NativeCore): Promise<void> {

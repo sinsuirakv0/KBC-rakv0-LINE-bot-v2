@@ -201,3 +201,8 @@ Protocol v22のNative/Adapterを同時に更新する。DockerfileがNorthflank�
 ## 2026-12-20 通常Talk対応
 
 LINEJS 3.6.14、`LINE_TALK_ENABLED=1`（既定）。通常TalkはOCと同一HTTP/2 PUSH接続のservice 8で受信する。周期HTTP sync・旧SYNC3/4切替設定はない。追加認証情報は要求しないが、Letter Sealingに有効なE2EE鍵が必要な場合がある。起動後に個人・グループ・OCで !ping、!ut、番号リプライを確認する。health / 定期メトリクスの talk.transport=push、service=8、state / frames / accepted / decryptFailures / errors を確認する。通常Talkを切戻す場合は LINE_TALK_ENABLED=0。OCは従来経路で継続する。[詳細](../../apps/line/docs/TALK.md)。
+
+
+### 通常Talkの復号と認証退避
+
+2026-12-20、本番のPUSH受信成功・復号失敗を受け、[通常Talk](../../apps/line/docs/TALK.md) の復旧と失敗分類を追加した。ログの `talk.decryptRecovered`、`decryptFailureReasons`、`lastDecryptError` を確認する。秘密鍵の変更をsequence予約やtoken変更とは独立に検出し、既存の非公開GitHubへの暗号化認証退避を実行する。公開鍵cacheのみの変更では追加のGitHub書込を行わない。元の鍵を削除したり、暗号化を解除したりしない。実アカウントでは新規 !ping を送って確認する。

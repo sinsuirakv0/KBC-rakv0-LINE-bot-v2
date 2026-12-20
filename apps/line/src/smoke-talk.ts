@@ -1,4 +1,5 @@
 ﻿import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { TCompactProtocol } from "thrift";
 import { ApiScheduler, installApiScheduler } from "./adapter/api.js";
 import { TalkReceiver, TalkRouting, advanceTalkCursor, initialTalkCursor, normalizeTalkOperation, decodeTalkPushPage } from "./adapter/talk.js";
 import { deliverAction } from "./adapter/delivery.js";
+import { TalkDecryptor } from "./adapter/talk-e2ee.js";
 import { Receiver } from "./adapter/receiver.js";
 import type { CoreEvent } from "./protocol/generated/CoreEvent.js";
 import { createCore, PROTOCOL_VERSION, type ActionResult, type CoreAction, type NativeCore, type ReceivedBatch } from "./protocol/native.js";
@@ -88,18 +90,21 @@ function varint(value: number | bigint): number[] {
   result.push(Number(n)); return result;
 }
 const zig = (n: number | bigint) => varint(BigInt(n) << 1n);
-const rawString = (s: string) => [...varint(Buffer.byteLength(s)), ...Buffer.from(s)];
+const rawString = (s: string | Buffer) => [...varint(Buffer.byteLength(s)), ...Buffer.from(s)];
 const bitmap = (...fields: number[]) => varint(fields.reduce((bits, id) => bits | (1n << BigInt(id)), 0n));
 const tableMid = (mid: string) => [mid.charCodeAt(0), ...Buffer.from(mid.slice(1), "hex")];
-function moreCompactGroup(id: string, rev: bigint) {
-  const types = ["1101", "1101", "1100", "00", "01", "1101", "100", "100", "01", "10100", "00", "10100", "01"].join("");
+function moreCompactGroup(id: string, rev: bigint, chunks?: Buffer[]) {
+  const types = ["1101", "1101", "1100", "00", "01", "1101", "100", "100", "01", "10100", "00",
+    ...(chunks ? ["01", "1010110", "1100"] : ["10100", "01"])].join("");
   const bits = types.padEnd(Math.ceil(types.length / 8) * 8, "0");
   const header = bits.match(/.{8}/g)!.map(byte => parseInt(byte, 2));
   return Uint8Array.from([0x82, 0x02, 0, ...varint(header.length), ...header,
     2, ...tableMid(alice), ...tableMid(group),
     1, ...bitmap(1), ...bitmap(1), 0x1c, ...bitmap(1, 3, 20),
-    ...zig(rev), ...zig(26), ...bitmap(1, 2, 3, 4, 5, 10, 15),
-    0, 1, ...zig(2), ...rawString(id), ...zig(Date.now()), ...rawString("!ping"), ...zig(0)]);
+    ...zig(rev), ...zig(26), ...bitmap(1, 2, 3, 4, 5, ...(chunks ? [15, 18, 20] : [10, 15])),
+    0, 1, ...zig(2), ...rawString(id), ...zig(Date.now()), ...(chunks
+      ? [...zig(0), 1, 0x88, ...rawString("e2eeVersion"), ...rawString("2"), 0x58, ...chunks.flatMap(rawString)]
+      : [...rawString("!ping"), ...zig(0)])]);
 }
 const compactGroup = await decodeTalkPushPage(client, moreCompactGroup("tmc-fixture", largeRevision));
 const decodedGroup = compactGroup.operationResponse!.operations![0];
@@ -135,6 +140,40 @@ const pushClient = new BaseClient({ device: "DESKTOPWIN", fetch: async () => {
   unexpectedHttp++; throw new Error("UnexpectedHttpSync");
 } });
 pushClient.authToken = "fixture";
+pushClient.profile = { mid: owner } as NonNullable<BaseClient["profile"]>;
+
+// 実SDKのECDH + AES-GCM。鍵世代差、旧cache、PUSH内のbinary、group共有鍵を再現。
+function fixtureKeyPair() {
+  const key = generateKeyPairSync("x25519").privateKey.export({ format: "jwk" });
+  return { priv: Buffer.from(key.d!, "base64url"), pub: Buffer.from(key.x!, "base64url") };
+}
+const senderKeys = fixtureKeyPair(), selfKeys = fixtureKeyPair(), groupKeys = fixtureKeyPair(), newestKeys = fixtureKeyPair();
+const senderId = 123456, selfId = 234567, groupId = 345678;
+const selfKey = { keyId: selfId, privKey: selfKeys.priv.toString("base64"), pubKey: selfKeys.pub.toString("base64"), e2eeVersion: 2 };
+await pushClient.e2ee.saveE2EESelfKeyData(selfKey); // 旧SDKのMID別保存を再現
+await pushClient.storage.set(`e2eeGroupKeys:${group}:${groupId}`, JSON.stringify({ keyId: groupId, privKey: groupKeys.priv.toString("base64") }));
+let exactKeyLookups = 0;
+pushClient.talk.negotiateE2EEPublicKey = async () => ({ specVersion: 2, publicKey: { keyId: senderId + 1, version: 1, keyData: newestKeys.pub } }) as Awaited<ReturnType<BaseClient["talk"]["negotiateE2EEPublicKey"]>>;
+pushClient.talk.getE2EEPublicKey = async request => {
+  exactKeyLookups++;
+  assert.equal(request?.mid, alice); assert.equal(request?.keyId, senderId); assert.equal(request?.keyVersion, 1);
+  return { keyId: senderId, version: 1, keyData: senderKeys.pub } as Awaited<ReturnType<BaseClient["talk"]["getE2EEPublicKey"]>>;
+};
+pushClient.talk.registerE2EEPublicKey = async () => { assert.fail("unexpected key registration"); };
+pushClient.talk.registerE2EEGroupKey = async () => { assert.fail("unexpected group key registration"); };
+const encryptedChunks = (to: string, receiverId: number, pub: Buffer) => {
+  const secret = Buffer.from(pushClient.e2ee.generateSharedSecret(senderKeys.priv, pub));
+  const chunks = pushClient.e2ee.encryptE2EETextMessage(senderId, receiverId, secret, 2, "!ping", to, alice);
+  // 有効なUTF-8に見えるBOM付きbinaryも落とさず復元する。
+  chunks[0] = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.alloc(13, 65)]);
+  chunks[1] = pushClient.e2ee.encryptE2EEMessageV2(Buffer.from('{"text":"!ping"}'),
+    pushClient.e2ee.getSHA256Sum(secret, chunks[0], Buffer.from("Key")), chunks[2],
+    pushClient.e2ee.generateAAD(to, alice, senderId, receiverId, 2, 0));
+  return chunks;
+};
+const dmChunks = encryptedChunks(owner, selfId, selfKeys.pub), groupChunks = encryptedChunks(group, groupId, groupKeys.pub);
+const encryptedGroupPage = await decodeTalkPushPage(pushClient, moreCompactGroup("binary-fixture", largeRevision, groupChunks));
+assert.deepEqual(encryptedGroupPage.operationResponse!.operations![0].message!.chunks.map(chunk => Buffer.from(chunk)), groupChunks);
 pushClient.talk.sync = async () => { unexpectedHttp++; throw new Error("UnexpectedHttpSync"); };
 const squarePage = (token: string) => ({ events: [], syncToken: token, continuationToken: "", subscription: { subscriptionId: 1, ttlMillis: 300000 } }) as Awaited<ReturnType<typeof pushClient.square.fetchMyEvents>>;
 pushClient.square.fetchMyEvents = async options => {
@@ -143,9 +182,10 @@ pushClient.square.fetchMyEvents = async options => {
   return squarePage("oc-after-hint");
 };
 const squarePayload = () => pushClient.thrift.writeThrift([[12, 0, LINEStruct.FetchMyEventsResponse(squarePage("oc-start"))]], "fetchMyEvents", TCompactProtocol);
-const textPayload = (id: string, to: string, toType: "USER" | "GROUP", rev: bigint) => {
+const textPayload = (id: string, to: string, toType: "USER" | "GROUP", rev: bigint, chunks?: Buffer[]) => {
   const operation: NestedArray = [[10, 1, rev], [8, 3, 26], [12, 20, LINEStruct.Message({
-    from: alice, to, toType, id, createdTime: Date.now(), contentType: "NONE", text: "!ping", contentMetadata: {},
+    from: alice, to, toType, id, createdTime: Date.now(), contentType: "NONE",
+    ...(chunks ? { contentMetadata: { e2eeVersion: "2" }, chunks } : { text: "!ping", contentMetadata: {} }),
   })]];
   const ops: NestedArray = [[15, 1, [12, [operation]]], [12, 3, [[10, 2, 99n]]], [12, 4, [[10, 2, 3n]]]];
   return pushClient.thrift.writeThrift([[12, 0, [[12, 1, ops]]]], "sync", TCompactProtocol);
@@ -212,17 +252,22 @@ try {
   await until(() => squareHints === 1);
   assert.equal(pending.length, 1); // OCの通知はTalk待機に妨げられない
   holdTalk = true;
-  pending[0].conn.emit(responseFrame(pending[0].id, textPayload("wire-dm", owner, "USER", 1n)));
+  pending[0].conn.emit(responseFrame(pending[0].id, textPayload("wire-dm", owner, "USER", 1n, dmChunks)));
   await until(() => inStore);
   assert.equal(pending.length, 1);
   assert.equal(JSON.parse(checkpoints.get("talk")!).revision, "0");
   releaseStore();
   await until(() => pending.length === 2 && messages.length === 1);
   assert.equal(messages[0].chatId, alice);
+  assert.equal(pushTalk.metrics.decryptRecovered, 1);
+  assert.equal(exactKeyLookups, 1);
+  assert.equal(JSON.parse(String(await pushClient.storage.get(`e2eeKeys:${selfId}`))).keyId, selfId);
   assert.equal(pending[1].revision, "1");
-  pending[1].conn.emit(responseFrame(pending[1].id, moreCompactGroup("wire-group", largeRevision)));
+  pending[1].conn.emit(responseFrame(pending[1].id, moreCompactGroup("wire-group", largeRevision, groupChunks)));
   await until(() => pending.length === 3 && messages.length === 2);
   assert.equal(messages[1].chatId, group);
+  assert.equal(pushTalk.metrics.decryptFailures, 0);
+  assert.equal(exactKeyLookups, 1);
   assert.equal(pending[2].revision, String(largeRevision));
   assert.equal(JSON.parse(checkpoints.get("talk")!).revision, String(largeRevision));
   assert.equal(connections.length, 1);
@@ -230,7 +275,7 @@ try {
   connections[0].close();
   await until(() => pending.length === 4 && connections.length === 2);
   assert.equal(pending[3].revision, String(largeRevision));
-  pending[3].conn.emit(responseFrame(pending[3].id, moreCompactGroup("wire-group", largeRevision)));
+  pending[3].conn.emit(responseFrame(pending[3].id, moreCompactGroup("wire-group", largeRevision, groupChunks)));
   await until(() => pending.length === 5 && pushTalk.metrics.duplicates === 1);
   assert.equal(messages.length, 2); assert.equal(unexpectedHttp, 0);
   assert.equal(pushTalk.metrics.frames, 3); assert.equal(pushTalk.metrics.transport, "push");
@@ -241,6 +286,13 @@ try {
   await until(() => squareHints === 2 && pending.length === 6);
   assert.equal(connections.length, 2); assert.equal(pending[5].revision, String(largeRevision));
   assert.equal(unexpectedHttp, 0);
+  const tampered = dmChunks.map(chunk => Buffer.from(chunk));
+  tampered[1][0] ^= 1;
+  pending[5].conn.emit(responseFrame(pending[5].id, textPayload("tampered", owner, "USER", largeRevision + 1n, tampered)));
+  await until(() => pending.length === 7 && pushTalk.metrics.decryptFailures === 1);
+  assert.equal(pushTalk.metrics.lastDecryptError, "authenticationTagMismatch");
+  assert.equal(messages.length, 2); // 認証tag不一致の本文はCoreへ渡さない
+  assert.equal(exactKeyLookups, 1); // 同一組の再取得を抑制
 } finally {
   releaseStore?.();
   pushController.abort();
@@ -249,10 +301,23 @@ try {
 }
 assert.ifError(fixtureFailure);
 
+// 現行cacheの鍵が誤っている場合も、旧MID別名・サーバーの正しい公開鍵で認証できた時だけ修復。
+await pushClient.e2ee.saveE2EESelfKeyDataByKeyId(selfId, { ...selfKey, privKey: newestKeys.priv.toString("base64"), pubKey: newestKeys.pub.toString("base64") });
+await pushClient.storage.set(`e2eePublicKeys:${alice}:${senderId}`, newestKeys.pub.toString("base64"));
+const repair = new TalkDecryptor(pushClient, owner);
+const rawEncrypted = op("repair", owner, "USER", { text: undefined, chunks: dmChunks, contentMetadata: { e2eeVersion: "2" } }).message!;
+const exactLookup = pushClient.talk.getE2EEPublicKey;
+pushClient.talk.getE2EEPublicKey = async () => { throw new Error("fetch failed"); };
+await assert.rejects(repair.decrypt(rawEncrypted), /fetch failed/);
+pushClient.talk.getE2EEPublicKey = exactLookup;
+assert.equal((await repair.decrypt(rawEncrypted)).text, "!ping"); // 一時通信エラーは即再試行可
+assert.equal(repair.recovered, 1);
+assert.equal(JSON.parse(String(await pushClient.storage.get(`e2eeKeys:${selfId}`))).privKey, selfKey.privKey);
+
 // 実SDKのTalk/Square RPCを偽transportで確認。実LINEには接続しない。
 const sendController = new AbortController(), sendGate = new ApiScheduler(sendController.signal, 2, 1);
 let sendClient: BaseClient;
-let marked = false, calls = 0, upload = "", delivered: ActionResult | undefined;
+let marked = false, calls = 0, upload = "", encryptedReply = false, delivered: ActionResult | undefined;
 const sentCore = {
   markSending: () => { assert.equal(marked, false); marked = true; },
   completeAction: (result: ActionResult) => { delivered = result; },
@@ -271,9 +336,18 @@ sendClient = new BaseClient({ device: "DESKTOPWIN", legy: { encrypted: false }, 
   assert(!new URL(request.url).pathname.includes("SQ"));
   const body = sendClient.thrift.rename_thrift("Message", data.data[2]);
   assert.equal(body.to, alice);
+  if (body.chunks?.length) {
+    const decoded = sendClient.e2ee.decryptE2EEMessageV2(alice, owner, body.chunks.map((chunk: Buffer | string) => Buffer.from(chunk)),
+      senderKeys.priv, selfKeys.pub, 2, 0);
+    assert.equal(decoded.text, "pong"); assert(!body.text); encryptedReply = true;
+  }
   return new Response(Buffer.from(sendClient.thrift.writeThrift([[12, 0, LINEStruct.Message({ id: "talk-sent" })]], method, TCompactProtocol)));
 } });
 sendClient.authToken = "fixture";
+sendClient.profile = { mid: owner } as NonNullable<BaseClient["profile"]>;
+await sendClient.e2ee.saveE2EESelfKeyData(selfKey);
+await sendClient.e2ee.saveE2EESelfKeyDataByKeyId(selfId, selfKey);
+sendClient.talk.negotiateE2EEPublicKey = async () => ({ specVersion: 2, publicKey: { keyId: senderId, version: 1, keyData: senderKeys.pub } }) as Awaited<ReturnType<BaseClient["talk"]["negotiateE2EEPublicKey"]>>;
 installApiScheduler(sendClient, sendGate, sendController.signal);
 const action: CoreAction = { type: "sendMessage", actionId: "a", eventId: "e", chatId: alice, relatedMessageId: "",
   text: "pong", isPrompt: false, createdAtMs: Date.now() };
@@ -301,6 +375,9 @@ assert.equal(delivered?.messageId, "encrypted-sent");
 marked = false;
 const disabled = await deliverAction(sendClient, sentCore, sendGate, action, undefined, new TalkRouting(false));
 assert.equal(disabled.code, "TalkDisabled"); assert(!marked); assert.equal(calls, 3);
+routing.observe(alice, true);
+const encryptedAck = await deliverAction(sendClient, sentCore, sendGate, action, undefined, routing);
+assert.equal(encryptedAck.status, "sent"); assert(encryptedReply); assert.equal(calls, 4);
 sendController.abort();
 
 // 任意のNative検証。OCログが有効でも通常トークの本文が混ざらず、同じCoreが応答する。

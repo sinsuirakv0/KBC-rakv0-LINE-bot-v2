@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { PROTOCOL_VERSION, type NativeCore } from "../protocol/native.js";
 import type { CoreEvent } from "../protocol/generated/CoreEvent.js";
 import { ApiScheduler, authenticationFailed, errorCode } from "./api.js";
+import { TalkDecryptor, retryTalkError, talkDecryptFailure } from "./talk-e2ee.js";
 
 type TalkPage = Awaited<ReturnType<BaseClient["talk"]["sync"]>>;
 type Operation = NonNullable<NonNullable<TalkPage["operationResponse"]>["operations"]>[number];
@@ -107,6 +108,7 @@ type MoreCompact = {
   data: Buffer; currentPosition: number; res: unknown;
   setDataAndParse(data: Buffer): void;
   readVarint(): number | bigint;
+  readString(): string | Buffer;
   decodeZigZag(value: number | bigint): number | bigint;
   decodeFieldBitmap(value: number | bigint): number[];
   readStringTableAndParseMessage(): void;
@@ -130,6 +132,14 @@ async function decodeMoreCompact(data: Uint8Array): Promise<unknown> {
       if (!(byte & 128)) return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value;
     }
     throw new Error("InvalidTalkPushFrame");
+  };
+  // 暗号chunkがUTF-8として有効な場合も先頭BOMを失わず、元のbyte列へ戻せるようにする。
+  parser.readString = () => {
+    const length = parser.readVarint();
+    if (typeof length !== "number" || length > parser.data.length - parser.currentPosition) throw new Error("InvalidTalkPushFrame");
+    const bytes = parser.data.subarray(parser.currentPosition, parser.currentPosition + length);
+    parser.currentPosition += length;
+    try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return bytes; }
   };
   parser.decodeZigZag = encoded => {
     const n = BigInt(encoded), value = (n >> 1n) ^ -(n & 1n);
@@ -184,9 +194,11 @@ export type TalkPushRequest = { request: { lastRevision: bigint; lastGlobalRevis
 
 export class TalkReceiver {
   readonly metrics = { pages: 0, operations: 0, accepted: 0, duplicates: 0, ignored: 0, decryptFailures: 0,
+    decryptRecovered: 0, decryptFailureReasons: {} as Record<string, number>, lastDecryptError: "",
     errors: 0, lastSuccessAtMs: 0, state: "starting", transport: "push", service: TALK_PUSH_SERVICE,
     sessions: 0, signOns: 0, frames: 0, lastFrameAtMs: 0 };
   private cursor: Cursor;
+  private decryptor: TalkDecryptor;
   private saved: boolean;
   readonly routing: TalkRouting;
 
@@ -196,6 +208,7 @@ export class TalkReceiver {
     this.saved = stored !== null;
     this.cursor = initialTalkCursor(stored);
     this.routing = new TalkRouting(enabled, this.cursor);
+    this.decryptor = new TalkDecryptor(client, owner);
     if (!enabled) this.metrics.state = "disabled";
   }
 
@@ -224,16 +237,16 @@ export class TalkReceiver {
       let converted: CoreEvent | null;
       try {
         converted = await normalizeTalkOperation(operation, this.owner, this.cursor.originMs, this.routing,
-          raw => this.client.e2ee.decryptE2EEMessage(raw));
+          raw => this.decryptor.decrypt(raw));
+        this.metrics.decryptRecovered = this.decryptor.recovered;
       } catch (error) {
-        // 鍵不足は本文もMIDも出力せず計測する。通信・認証・API制限ならcursorを進めず再取得。
-        const code = errorCode(error);
-        const transportError = error as { message?: string; cause?: { code?: string } } | null;
-        const transient = /TIMEOUT|ABORT|NETWORK|FETCH|LIMIT|UNAVAILABLE|429|50[0234]/i.test(code)
-          || /fetch failed|network error|socket|status=(408|429|50[0234])\b/i.test(transportError?.message ?? "")
-          || /ECONN|ENET|ETIMEDOUT|UND_ERR/.test(transportError?.cause?.code ?? "");
-        if (authenticationFailed(error) || transient) throw error;
+        // 固定分類だけを計測し、通信・認証・API制限はcursorを進めず再取得する。
+        if (retryTalkError(error)) throw error;
+        const reason = talkDecryptFailure(error);
         this.metrics.decryptFailures++;
+        this.metrics.lastDecryptError = reason;
+        const count = this.metrics.decryptFailureReasons[reason] = (this.metrics.decryptFailureReasons[reason] ?? 0) + 1;
+        if (count === 1) console.log(JSON.stringify({ kind: "talk-decrypt-failure", code: reason }));
         continue;
       }
       if (!converted) { this.metrics.ignored++; continue; }

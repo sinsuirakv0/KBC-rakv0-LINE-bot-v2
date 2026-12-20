@@ -39,6 +39,12 @@ await storage.load();
 const leases = writes;
 await storage.set("reqseq", '{"square":8}');
 assert.equal(writes, leases);
+const keyFixture = JSON.stringify({ keyId: 123, privKey: "fixture", pubKey: "fixture" });
+await storage.set("e2eeKeys:123", keyFixture);
+assert.equal(writes, leases + 1);
+await storage.set("e2eeKeys:123", keyFixture);
+await storage.set("e2eePublicKeys:fixture:1", "public-cache");
+assert.equal(writes, leases + 1); // 公開鍵cacheだけでは追加のGitHub書込なし
 const core = createCore({ databasePath: join(directory, "core.sqlite"), ownerId: "fixture-account" });
 core.submitBatch({ protocolVersion: PROTOCOL_VERSION, streamKey: "fixture", checkpoint: "saved-checkpoint", baselineBeforeMs: null, events: [{
   type: "messageReceived", eventId: "fixture-message", chatId: "m" + "1".repeat(32),
@@ -54,6 +60,7 @@ const second = backup(replacement);
 assert.equal(await second.restore(), true);
 const restoredAuth = JSON.parse(await readFile(join(replacement, "auth.json"), "utf8"));
 assert.equal(JSON.parse(restoredAuth.reqseq).square, 10007);
+assert.equal(restoredAuth["e2eeKeys:123"], keyFixture);
 const restored = createCore({ databasePath: join(replacement, "core.sqlite"), ownerId: "fixture-account", restoredFromBackup: true });
 assert.equal(restored.checkpoint("fixture"), "saved-checkpoint");
 assert.equal(restored.stats().unknownActions, 1);

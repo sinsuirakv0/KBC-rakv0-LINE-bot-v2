@@ -13,3 +13,6 @@ requestCore / fetch / fetchPushの境界、service 3のsign-on、Thrift型、ref
 JSR npm registryで最新公開版3.6.14を確認し、alias・lockを更新した。公開配布物のTalkService.sync / sendMessage / unsendMessage、E2EE.decryptE2EEMessage、OBS uploadMediaByE2EE / uploadObjTalk、Thrift型を照合した。通常TalkはSDKのPolling.listenTarget既定[3, 8]、ConnManager.buildAndSendSignOnRequestとTMoreCompact/TCompactの応答処理に沿ってPUSHへ統合した。内部TMoreCompact parserのinstanceで64bit revision精度と破損フレーム上限を補う。node_modulesの独自パッチは追加していない。TypeScript型検査、Rust Native build、実SDKのmock transportを含む smoke:talk / smoke:talk-core と従来の全8種Smokeは成功。実LINEの認証・長時間受信・復号とメディア配信は未検証。[通常Talk仕様](TALK.md)。
 
 追加PUSH検証は [通常Talk](TALK.md) を参照。
+
+
+同日、旧Botの3.1.4と現行3.6.14のE2EE実装を比較した。公開鍵cacheのscope変更、最新鍵negotiateと世代指定getE2EEPublicKeyの差を確認した。SDKの復号と暗号処理を利用し、Adapterでは入力byte列保持・読み取り専用の世代指定復旧・安全な失敗分類を補う。実暗号chunksのオフライン試験と運用ログの詳細は [通常Talk](TALK.md) を参照。
