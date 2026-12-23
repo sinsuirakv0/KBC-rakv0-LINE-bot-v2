@@ -27,3 +27,9 @@ Core DBはアカウントOwnerMismatchを検査する。非公開repoでない�
 関連: [Adapter](../../apps/line/docs/ADAPTER.md)、[Runtime](../../crates/kbc-core/docs/RUNTIME.md)、[OC](../../crates/kbc-core/src/oc/docs/OC.md)。
 
 2026-10-06、旧permissionsのSQUARE admin/mod・OCのbotStops・globalBotStopはCore SQLiteへ初回だけ取り込む。以後のBOT権限・停止設定は同じ暗号化Core snapshotが正本。旧settings/permissions.jsonは初期移行元であり、新版の変更は書き戻さない。snapshot復元後は旧ファイルの内容を優先せず、解除済み設定を戻さない。[機能と上限](../../crates/kbc-core/src/oc/docs/BOT.md)。
+
+## 2026-12-23 refresh情報の保存漏れ修正
+
+LINEJS 3.6.14の `tryRefreshToken` はaccess token更新イベントの後、refreshToken・expireを個別に保存する。従来の `protectAuth` はaccess token・自己鍵・sequence予約だけを変更判定していたため、続くrefreshToken・expireが遠隔に退避されない場合があった。変更判定のfingerprintにaccess / refresh / expire / 認証certも含める。予約範囲内のsequence更新や公開鍵cacheの変更のみでは遠隔書込を増やさない。SDKの更新完了後に全保存を待ち、コンテナ交換で新しいrefresh情報を復元できるようにする。SDKの個別保存の途中で突然停止した場合や既に失効した認証情報を復旧できる保証はない。実LINE障害の直接原因は未特定。
+
+変更後の実AdapterをNode.js 24のSDK・GitHub通信モックで動かし、access / refresh / expire / certを個別更新した暗号化退避からの復元と重複書込抑制を確認。既存smoke:persistenceにも回帰ケースを追加した。依存取得不可の環境だったため実SDK・Nativeを含む一式のbuild/smokeと実LINE配備は未実施。

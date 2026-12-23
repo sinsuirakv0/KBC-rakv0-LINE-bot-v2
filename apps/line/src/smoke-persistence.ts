@@ -49,6 +49,14 @@ assert.equal(writes, leases + 1);
 await storage.set("e2eeKeys:123", keyFixture);
 await storage.set("e2eePublicKeys:fixture:1", "public-cache");
 assert.equal(writes, leases + 1); // 公開鍵cacheだけでは追加のGitHub書込なし
+// LINEJS 3.6.14と同じ順序で個別保存。refresh・expireだけの変更も遠隔へ退避される。
+await storage.set(".auth", "rotated-access");
+await storage.set("refreshToken", "rotated-refresh");
+await storage.set("expire", 123456);
+assert.equal(writes, leases + 4);
+await storage.set("refreshToken", "rotated-refresh");
+await storage.set("expire", 123456);
+assert.equal(writes, leases + 4);
 const core = createCore({ databasePath: join(directory, "core.sqlite"), ownerId: "fixture-account" });
 core.submitBatch({ protocolVersion: PROTOCOL_VERSION, streamKey: "fixture", checkpoint: "saved-checkpoint", baselineBeforeMs: null, events: [{
   type: "messageReceived", eventId: "fixture-message", chatId: "m" + "1".repeat(32),
@@ -65,6 +73,9 @@ assert.equal(await second.restore(), true);
 const restoredAuth = JSON.parse(await readFile(join(replacement, "auth.json"), "utf8"));
 assert.equal(JSON.parse(restoredAuth.reqseq).square, 10007);
 assert.equal(restoredAuth["e2eeKeys:123"], keyFixture);
+assert.equal(restoredAuth[".auth"], "rotated-access");
+assert.equal(restoredAuth.refreshToken, "rotated-refresh");
+assert.equal(restoredAuth.expire, 123456);
 const restored = createCore({ databasePath: join(replacement, "core.sqlite"), ownerId: "fixture-account", restoredFromBackup: true });
 assert.equal(restored.checkpoint("fixture"), "saved-checkpoint");
 assert.equal(restored.stats().unknownActions, 1);

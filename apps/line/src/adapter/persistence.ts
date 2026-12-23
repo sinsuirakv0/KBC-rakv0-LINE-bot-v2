@@ -22,8 +22,7 @@ export async function writePrivateFile(path: string, data: string | Buffer): Pro
 // GitHubは長期退避先。LINEのsequenceは実通信前に予約し、復元時の再利用を防ぐ。
 export class GitHubPersistence {
   private high: Record<string, number> = {};
-  private authToken: unknown;
-  private selfKeyFingerprint = "";
+  private authFingerprint = "";
   private revision = "";
   private key: Buffer;
   readonly metrics = { backups: 0, failures: 0, lastBackupAt: 0, compressedBytes: 0 };
@@ -205,10 +204,13 @@ export class GitHubPersistence {
 
   async protectAuth(data: AuthData, force = false): Promise<void> {
     const sequences = this.sequences(data);
-    // 秘密鍵の新規保存・修復をsequence予約やtoken更新とは独立に暗号化退避する。
+    // SDKはaccess、refresh、有効期限を個別に更新する。後続の更新も退避し、コンテナ交換で古いrefreshを復元しない。
+    // 公開鍵cacheや予約範囲内のsequence更新だけでは追加のGitHub書込を行わない。
     const fingerprint = createHash("sha256").update(JSON.stringify(Object.entries(data)
-      .filter(([key]) => key.startsWith("e2eeKeys:") || key === RELOGIN_REQUEST_KEY).sort(([a], [b]) => a.localeCompare(b)))).digest("hex");
-    if (!force && data[".auth"] === this.authToken && fingerprint === this.selfKeyFingerprint &&
+      .filter(([key]) => [".auth", "refreshToken", "expire", "cert", "qrCert", RELOGIN_REQUEST_KEY].includes(key)
+        || key.startsWith("cert:") || key.startsWith("qrCert:") || key.startsWith("e2eeKeys:"))
+      .sort(([a], [b]) => a.localeCompare(b)))).digest("hex");
+    if (!force && fingerprint === this.authFingerprint &&
       Object.entries(sequences).every(([name, value]) => value <= (this.high[name] ?? -1))) return;
     const high = { ...this.high };
     for (const [name, value] of Object.entries(sequences)) {
@@ -217,8 +219,7 @@ export class GitHubPersistence {
     await this.writeRemote(AUTH_PATH, this.encrypt(Buffer.from(JSON.stringify({ ...data, reqseq: JSON.stringify(high) }))),
       "LINE認証とsequence予約を更新");
     this.high = high;
-    this.authToken = data[".auth"];
-    this.selfKeyFingerprint = fingerprint;
+    this.authFingerprint = fingerprint;
   }
 
   async backup(core: NativeCore): Promise<void> {
