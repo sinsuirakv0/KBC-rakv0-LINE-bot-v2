@@ -39,3 +39,11 @@ stdoutの`line-recovery`、毎分metricsとhealthの`recovery`にstate / attempt
 `npm run smoke:recovery`は、SDKの実tryRefreshTokenのrotation保存と同時更新の合流、共有枠の完了Contextをまたぐprobe、3回失敗、通常API/配送の停止、1周期後の監視、refresh拒否後の既存tokenによる購読、購読応答が来るまで非再開、checkpoint維持、未送信Actionの1回配送、OC個別FORBIDDENの非停止、abortを検証する。待機周期だけテストで短縮し、本番の2秒/60秒は固定。実LINEでの制限解除や認証復旧の成功は別途運用で確認する。
 
 検証結果: TypeScript check/build、smoke:recovery、smoke、smoke:oc、smoke:skd、smoke:persistenceが成功。資料リンク・日本語ファイルのBOM・diff検査も実施。Rust/Protocolは変更しておらず、既存のProtocol v23 Nativeで検証した。本番配備・実LINEの認証更新や自動再開は未実施。
+
+## 2026-12-23 起動時の認証拒否への対応
+
+LINEJS 3.6.14を継続採用。保存済みtokenが認証拒否された場合、明示された未使用の `LINE_E2EE_RELOGIN_REQUEST` がある場合だけ一度、保存済みCore所有者と照合して再認証を試す。IDは既存暗号化退避で再試行を防止。新tokenを採用したときは `loginVerified` で次の接続準備済みとし、直前の追加refreshを省く。ただし初回Squareページ保存までgateは停止状態を維持する。鍵確認RPCは起動中のprobe枠で実行する。自動password login・繰返し再ログイン・認証情報の削除は追加しない。詳細は [TALK.md](TALK.md)。
+
+refresh失敗はエラーcodeに加え、HTTP応答decodeエラーから抽出可能な数値statusだけを出す。起動診断は実際のRPC名 `refresh` の件数も出す。本文・token・PIN等は記録しない。
+
+Node.js 24のSDKモック・実SQLite・実暗号化保存を使うオフライン検証で、所有者不明・別owner拒否、同一ownerのみ採用、一回限りID、鍵なし時の再確認と既存鍵保持、初回PUSHまでのAPI停止を確認。既存smoke:recovery / smoke:persistenceに回帰検証を追加。実SDK・Nativeの一式のbuild/smokeは依存取得不可のため未実施。

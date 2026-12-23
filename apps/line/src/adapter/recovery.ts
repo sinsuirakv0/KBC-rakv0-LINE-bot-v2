@@ -67,13 +67,20 @@ export class LineRecovery {
         catch (error) {
           if (this.signal.aborted || !this.client.authToken) throw error;
           // refresh情報だけが無効な場合も、現在tokenによるSquare購読で解除を確認する。
-          console.log(JSON.stringify({ kind: "line-refresh-failure", code: errorCode(error) }));
+          const message = error instanceof Error ? error.message : "";
+          const status = /^Request internal failed: status=([1-5]\d{2})\b/.exec(message);
+          console.log(JSON.stringify({ kind: "line-refresh-failure", code: errorCode(error),
+            httpStatus: status ? Number(status[1]) : undefined }));
         }
       }
       await this.flush();
     });
     this.prepared = true;
   }
+
+  // 起動時の明示再認証でprofile確認済みのtokenは、初回PUSH前に再refreshしない。
+  // Squareの正常な初回ページを保存するまでは通常APIの停止を維持する。
+  loginVerified(): void { if (this.blocked) this.prepared = true; }
 
   healthy(): void {
     if (!this.blocked) return;

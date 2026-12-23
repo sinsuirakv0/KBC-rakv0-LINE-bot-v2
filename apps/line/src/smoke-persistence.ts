@@ -8,7 +8,7 @@ import { AuthStorage } from "./adapter/storage.js";
 import { BaseClient } from "@evex/linejs/base";
 import type { MemoryStorage } from "@evex/linejs/storage";
 import { recoverTalkKeys } from "./adapter/talk-keys.js";
-import { reloginTalkIfRequested } from "./adapter/talk-relogin.js";
+import { reloginAccountIfRequested, reloginTalkIfRequested } from "./adapter/talk-relogin.js";
 import { createCore, PROTOCOL_VERSION } from "./protocol/native.js";
 
 // 外部通信なしでコンテナ交換・sequence予約・保存失敗を確認する。
@@ -160,6 +160,7 @@ const stage = (memory: MemoryStorage) => {
     await memory.set("expire", 1234);
     if (loginHasKey) await memory.set("e2eeKeys:778", JSON.stringify({ ...nextKey, keyId: 778 }));
   };
+  client.talk.getProfile = async () => client.profile!;
   client.talk.getE2EEPublicKeys = async () => [serverKey(103, nextKey)];
   client.talk.negotiateE2EEPublicKey = async () => ({ specVersion: 2, publicKey: serverKey(103, nextKey) }) as Awaited<ReturnType<BaseClient["talk"]["negotiateE2EEPublicKey"]>>;
   return client;
@@ -195,4 +196,33 @@ await backup(keyReplacement).restore();
 const replayCheck = new AuthStorage(join(keyReplacement, "auth.json"));
 await replayCheck.load();
 assert.equal(await replayCheck.claimRelogin("fixture-1"), false);
-console.log(JSON.stringify({ ok: true, talkKeyRestore: true, ownerVerified: true, oneShotRelogin: true, actualNetwork: false }));
+
+// 旧tokenが無効でprofileが未取得でも、Coreの所有者で一度限りの再認証が可能。
+const accountDb = join(keyDir, "account-owner.sqlite");
+const accountCore = createCore({ databasePath: accountDb, ownerId: owner });
+accountCore.shutdown();
+const dbBefore = await readFile(accountDb);
+const accountClient = new BaseClient({ device: "DESKTOPWIN", storage: keyStorage,
+  fetch: async () => { throw new Error("UnexpectedExternalRequest"); } });
+accountClient.authToken = "expired-token";
+await keyStorage.set(".auth", "expired-token");
+const recoverAccount = (id?: string, path = accountDb) => reloginAccountIfRequested(accountClient, keyStorage, path,
+  signal, 1, { ...env, LINE_E2EE_RELOGIN_REQUEST: id }, stage);
+const beforeAuthLogin = logins;
+assert.equal(await recoverAccount(), "not-requested");
+assert.equal(await recoverAccount("missing-owner", join(keyDir, "absent.sqlite")), "owner-unavailable");
+assert.equal(logins, beforeAuthLogin);
+loginOwner = "u" + "b".repeat(32);
+assert.equal(await recoverAccount("account-1"), "owner-mismatch");
+assert.equal(await keyStorage.get(".auth"), "expired-token");
+loginOwner = owner; loginHasKey = false;
+assert.equal(await recoverAccount("account-2"), "adopted-auth-only");
+assert.equal(await keyStorage.get(".auth"), "new-token");
+assert.equal(await keyStorage.get("refreshToken"), "new-refresh");
+assert.equal(accountClient.profile?.mid, owner);
+assert.equal(JSON.parse(String(await keyStorage.get("e2eeKeys:103"))).privKey, nextKey.privKey);
+assert.equal(await recoverAccount("account-2"), "already-attempted");
+assert.equal(logins, beforeAuthLogin + 2);
+assert.deepEqual(await readFile(accountDb), dbBefore);
+console.log(JSON.stringify({ ok: true, talkKeyRestore: true, ownerVerified: true, oneShotRelogin: true,
+  refreshedSessionRestored: true, expiredTokenRelogin: true, actualNetwork: false }));

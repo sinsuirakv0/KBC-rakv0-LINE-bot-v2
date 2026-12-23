@@ -57,3 +57,7 @@
 - `kind=talk-key-recovery` の state、localCandidates、legacyCandidates、registered、verified、restored、currentAvailable で確認。MIDや鍵、tokenは出さない。秘密鍵がないときは自動再ログインしない。PUSHとOC受信は変更なし。
 - 利用者が明示した場合のみ `LINE_E2EE_RELOGIN_REQUEST` と既存の `LINE_EMAIL` / `LINE_PASSWORD` / 6桁の `LINE_LOGIN_PIN` でLINEJSのpassword E2EE loginを1回試行する。実行IDは暗号化退避に記録し、同じIDの再起動では再試行しない。既存tokenのprofile確認後に一時MemoryStorageで新しい認証を行い、同一MID・サーバー登録鍵の確認後だけtoken・refresh・鍵をまとめて保存。旧sequenceは保持。PIN要求はcodeを出さず状態のみ。最大2分・常時worker開始前、失敗時は新tokenを保存しない。
 - 既存セッションがサーバーから失効される可能性があるため再ログインは利用者が明示して実施。実LINE接続・PIN操作の確認は未実施。操作後は実行IDを空に戻す。必要な再試行は新しいIDを明示する。鍵がなければE2EE対応の正規ログインが必要であり暗号化を解除しない。
+
+### 2026-12-23: 保存済みtokenが認証拒否された場合
+
+`LINE_E2EE_RELOGIN_REQUEST` の明示IDがある場合だけ、起動時の認証拒否後に `reloginAccountIfRequested` を呼ぶ。Core DBの `metadata.owner` を読取専用で確認し、認証できなかった旧tokenや未照合の鍵を所有者の根拠にしない。所有者を確認できない場合は `owner-unavailable` となり再ログインを試さない。既存のTalk鍵修復後の一回限りの再ログインも従来どおり。新sessionのprofileが保存済みownerに一致しない場合は一切採用しない。所有者と新tokenを再確認できても新しい自己鍵を照合できなければ、認証障害からの復旧時に限り認証情報だけ採用し `adopted-auth-only` を出す。既存鍵を残し、OC復旧とTalk復号を分離する。鍵は検証済みのものだけ保存する。通常Talkを無効にしていても認証障害からの復旧は可能。API再開は最初のSquareページの永続保存後。

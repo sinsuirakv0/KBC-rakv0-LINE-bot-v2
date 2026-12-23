@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { createServer } from "node:http";
 import { AuthStorage } from "./adapter/storage.js";
 import { recoverTalkKeys } from "./adapter/talk-keys.js";
-import { reloginTalkIfRequested } from "./adapter/talk-relogin.js";
+import { reloginAccountIfRequested, reloginTalkIfRequested } from "./adapter/talk-relogin.js";
 import { GitHubPersistence } from "./adapter/persistence.js";
 import { LogSync } from "./adapter/logs.js";
 import { SearchDataUpdater } from "./adapter/search-data.js";
@@ -50,7 +50,7 @@ function loginDiagnostics(error: unknown, gate: ApiScheduler) {
   const networkCode = typeof causeCode === "string" && ["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"].includes(causeCode) ? causeCode : undefined;
   return { category: failureCategory(error), httpStatus: status ? Number(status[1]) : undefined,
     networkCode, requests: gate.metrics.requests, getProfile: gate.metrics.methods.getProfile ?? 0,
-    refreshAccessToken: gate.metrics.methods.refreshAccessToken ?? 0 };
+    refresh: gate.metrics.methods.refresh ?? 0, refreshAccessToken: gate.metrics.methods.refreshAccessToken ?? 0 };
 }
 
 function integerSetting(name: string, fallback: number, min: number, max: number): number {
@@ -139,6 +139,7 @@ async function main(): Promise<void> {
   const tasks: Promise<void>[] = [];
   try {
     startup("line-login");
+    let accountReloginChecked = false;
     while (!controller.signal.aborted) {
       try {
         await recovery.beforeConnect();
@@ -148,6 +149,16 @@ async function main(): Promise<void> {
         console.error(JSON.stringify({ kind: "lineLoginFailure", code: errorCode(error), ...loginDiagnostics(error, gate) }));
         if (controller.signal.aborted || (!recovery.blocked && !authenticationFailed(error))) throw error;
         recovery.failed(error);
+        if (!accountReloginChecked && authenticationFailed(error) && process.env.LINE_E2EE_RELOGIN_REQUEST?.trim()) {
+          accountReloginChecked = true;
+          const result = await reloginAccountIfRequested(client, storage, databasePath, controller.signal,
+            integerSetting("LINE_API_INTERVAL_MS", 250, 100, 5000));
+          console.log(JSON.stringify({ kind: "talk-e2ee-relogin", state: result, reason: "authentication-failed" }));
+          if (result === "adopted" || result === "adopted-auth-only") {
+            recovery.loginVerified();
+            break;
+          }
+        }
       }
     }
     startup("flush-login-auth");
@@ -157,11 +168,13 @@ async function main(): Promise<void> {
     const talkEnabled = integerSetting("LINE_TALK_ENABLED", 1, 0, 1) === 1;
     if (talkEnabled) {
       startup("recover-talk-keys");
-      const result = await recoverTalkKeys(client, storage, client.profile.mid, persistence);
+      const result = await gate.withProbe(() => recoverTalkKeys(client, storage, client.profile!.mid, persistence));
       console.log(JSON.stringify({ kind: "talk-key-recovery", ...result }));
-      const relogin = await reloginTalkIfRequested(client, storage, client.profile.mid, controller.signal,
-        integerSetting("LINE_API_INTERVAL_MS", 250, 100, 5000));
-      if (relogin !== "not-requested") console.log(JSON.stringify({ kind: "talk-e2ee-relogin", state: relogin }));
+      if (!accountReloginChecked) {
+        const relogin = await reloginTalkIfRequested(client, storage, client.profile.mid, controller.signal,
+          integerSetting("LINE_API_INTERVAL_MS", 250, 100, 5000));
+        if (relogin !== "not-requested") console.log(JSON.stringify({ kind: "talk-e2ee-relogin", state: relogin }));
+      }
     }
     startup("initialize-core");
     core = createCore({ databasePath, ownerId: client.profile.mid, restoredFromBackup,

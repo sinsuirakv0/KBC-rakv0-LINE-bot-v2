@@ -127,3 +127,5 @@ Protocol v22のRuntimeMonitorは既存60秒metrics Timerへ接続し、cgroup CP
 ## 通常Talk（2026-12-20）
 
 個人u・グループc・旧ROOM rの受信と配送を追加。OCのHTTP/2 PUSH接続に、LINEJS既定のservice 8購読を追加。TalkReceiverはPUSHフレームを永続化してから次のsign-onを送る。周期HTTP取得は行わず、Core・Outbox・API Schedulerを共有する。[通信・E2EE・配送仕様](TALK.md)。
+
+2026-12-23、認証backupの変更判定にrefreshToken・expire・certを追加。起動時の認証拒否時は明示された一回限りの再認証をCoreの読取専用owner照合後に許可する。OC受信確認までは通常RPCを停止したまま、初回PUSH前に新tokenを再refreshしない。[RECOVERY.md](RECOVERY.md) / [TALK.md](TALK.md)。

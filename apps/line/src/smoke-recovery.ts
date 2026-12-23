@@ -45,6 +45,14 @@ const recovery = new LineRecovery(client, gate, controller.signal, async () => {
 }, 5, 150);
 await Promise.all([client.auth.tryRefreshToken(), client.auth.tryRefreshToken()]);
 assert.equal(refreshes, 1); assert.equal(flushing, 1);
+// 起動時に同一ownerを再認証した新tokenは、初回PUSHの直前に再refreshしない。
+recovery.notice(authError);
+recovery.loginVerified();
+await recovery.beforeConnect();
+assert.equal(refreshes, 1);
+assert.equal(recovery.blocked, true);
+await assert.rejects(gate.run("ordinary", async () => {}), /LineApiUnavailable/);
+recovery.healthy();
 const directory = await mkdtemp(join(tmpdir(), "kbc-recovery-smoke-"));
 const core = createCore({ databasePath: join(directory, "core.sqlite"), ownerId: "fixture" });
 const originMs = Date.now() - 1000;
