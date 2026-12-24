@@ -75,7 +75,8 @@ pub fn prepare(
     let args: Vec<&str> = parts.collect();
     let known = matches!(
         name,
-        "skd"
+        "gmttmes"
+            | "skd"
             | "niseclub"
             | "gatya"
             | "sale"
@@ -127,6 +128,9 @@ pub fn prepare(
         } else {
             CommandPlan::Push(args.into_iter().map(str::to_owned).collect())
         };
+    }
+    if name == "gmttmes" {
+        return CommandPlan::Ignore;
     }
     if name == "id" {
         return CommandPlan::Ignore;

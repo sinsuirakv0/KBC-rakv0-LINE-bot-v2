@@ -967,5 +967,10 @@
   "moderation.confirm_left_unknown": ["arg0", "arg1", "reason"],
   "commands.api_detail": ["code"],
   "niseclub.link": ["url"],
-  "niseclub.unavailable": []
+  "niseclub.unavailable": [],
+  "gmtt.started": ["seconds"],
+  "gmtt.stopped": [],
+  "gmtt.inactive": [],
+  "gmtt.capacity": [],
+  "gmtt.roster_failed": []
 }

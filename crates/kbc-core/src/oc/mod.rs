@@ -1,6 +1,7 @@
 ﻿use crate::messages::message;
 mod bot;
 mod bot_management;
+pub(crate) mod gmtt;
 mod commands;
 mod id;
 pub(crate) use id::select as select_id;
@@ -116,6 +117,7 @@ enum Session {
     },
 }
 pub fn initialize(db: &Connection) -> Result<()> {
+    gmtt::initialize(db)?;
     id::initialize(db)?;
     test::initialize(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS oc_settings(square TEXT PRIMARY KEY,payload TEXT NOT NULL);
@@ -458,6 +460,7 @@ pub fn ingest(
         return Ok(false);
     }
     if matches!(event, CoreEvent::MemberChanged { .. }) {
+        gmtt::observe(tx, event, now)?;
         if !crate::permissions::stopped(tx, identity(event).1)? {
             moderation::member_event(runtime, tx, event, now)?;
         }
@@ -494,6 +497,7 @@ pub fn ingest(
     let input = if let Some(input) = commands::parse(text)
         .or_else(|| store_setting::parse(text))
         .or_else(|| bot::parse(text))
+        .or_else(|| gmtt::parse(text))
         .or_else(|| id::parse(text))
         .or_else(|| test_reply::parse(text))
         .or_else(|| test::parse(text))
@@ -596,6 +600,9 @@ pub fn complete(
     resolving: bool,
     now: i64,
 ) -> Result<()> {
+    if gmtt::complete(runtime, tx, action, result, now)? {
+        return Ok(());
+    }
     let message_catalog = &runtime.content.messages;
     let CoreAction::OcApi {
         continuation,
@@ -703,6 +710,8 @@ pub fn complete(
                 store_setting::execute(runtime, tx, &job, now)
             } else if job.input.name == "bot" {
                 bot_management::execute(runtime, tx, &mut job, now)
+            } else if job.input.name == "gmttmes" {
+                gmtt::execute(runtime, tx, &job, now)
             } else if job.input.name == "bot-name" {
                 bot::execute(runtime, tx, &mut job, now)
             } else if job.input.name == "id" {

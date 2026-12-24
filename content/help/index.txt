@@ -15,6 +15,7 @@
 ・pushsetting -通知設定
 ・id -ID取得（トーク種別で機能が異なります）
 [OC専用]
+・gmttmes -探検ログの定期生成（BOT管理者専用）
 ・bot -botの設定
 ・test -実環境でのbot試験
 ・oc

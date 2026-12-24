@@ -61,3 +61,5 @@ help/test-mention.txtは!test mention-labelの専用案内。入口のhelp/test.
 
 
 niseclubは組込みコマンドとして予約し、help/niseclub.txtを必須にする。URLkeyの署名・設定と関数の関係はdocs/implementation/NISECLUB.md。
+
+`gmttmes`は予約名・必須help。利用者向け案内はhelp/gmttmes.txtとmessages/gmttmes.txt。仕様は[探検ログ](../../crates/kbc-core/src/oc/docs/GMTTMES.md)を参照。

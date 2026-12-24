@@ -577,6 +577,14 @@ impl Runtime {
                 match next {
                     Some((id, payload, due)) if due <= now_ms() => {
                         let action: CoreAction = serde_json::from_str(&payload)?;
+                        // 停止済み・世代変更済みの定期ログを再待機から復活させない。
+                        if let CoreAction::SendMessage { event_id, chat_id, .. } = &action
+                            && event_id.starts_with("gmtt:")
+                            && (!oc::gmtt::active(&db, chat_id, event_id)? || permissions::stopped(&db, chat_id)?)
+                        {
+                            db.execute("UPDATE actions SET status='failed',code='GmttStopped',payload='',completed=?2 WHERE id=?1", params![id,now_ms()])?;
+                            continue;
+                        }
                         if let CoreAction::SendMessage {
                             action_id,
                             event_id,

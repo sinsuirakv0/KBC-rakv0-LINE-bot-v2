@@ -1,0 +1,5 @@
+﻿gmtt.started = {seconds}秒間隔で探検ログの生成を開始します。
+gmtt.stopped = 探検ログの生成を停止しました。
+gmtt.inactive = このトークでは探検ログを生成していません。
+gmtt.capacity = 定期生成の同時実行数が上限です。
+gmtt.roster_failed = トークのメンバー情報を取得できなかったため、探検ログの生成を停止しました。

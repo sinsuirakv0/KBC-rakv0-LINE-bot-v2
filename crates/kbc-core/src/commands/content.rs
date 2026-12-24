@@ -23,7 +23,8 @@ impl ContentCatalog {
         if responses.keys().any(|key| {
             matches!(
                 key.as_str(),
-                "niseclub"
+                "gmttmes"
+                    | "niseclub"
                     | "pushsetting"
                     | "push"
                     | "gatya"
@@ -50,6 +51,7 @@ impl ContentCatalog {
         let help = read_folder(&root.join("help"))?;
         for key in [
             "index",
+            "gmttmes",
             "niseclub",
             "pushsetting",
             "push",
