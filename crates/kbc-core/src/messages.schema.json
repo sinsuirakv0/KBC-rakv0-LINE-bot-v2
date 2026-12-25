@@ -972,5 +972,9 @@
   "gmtt.stopped": [],
   "gmtt.inactive": [],
   "gmtt.capacity": [],
-  "gmtt.roster_failed": []
+  "gmtt.roster_failed": [],
+  "xorshift.started": ["seed", "seconds"],
+  "xorshift.stopped": [],
+  "xorshift.inactive": [],
+  "xorshift.capacity": []
 }

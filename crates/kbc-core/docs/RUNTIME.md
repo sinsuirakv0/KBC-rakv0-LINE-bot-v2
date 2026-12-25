@@ -104,3 +104,5 @@ Protocol v20。遠隔OCのInspectとOC全体の履歴削除を既存OC Job / act
 2026-10-09、Protocol v22はRuntimeStatusの型を追加し、Native経由の最新一件をRuntimeの独立Mutexへ保存する。DBや永続snapshotは更新しない。stats_from_dbはqueuedを期限到来した照会/配送/素材と未来期限に分類し、素材保持枠も集計する。bot statusは同じtransactionのCore統計とAdapter snapshotをキー文面へ渡す。RuntimeStatusのMutexは一回cloneして解放し、表示の組立てで再lockしない。[計測・分母・関数](../../../apps/line/docs/RUNTIME_STATUS.md)。
 
 探検ログの定期生成は既存Store Monitor・Notify・Outbox・OC照会枠を利用する。[起動・上限・停止の詳細](../src/oc/docs/GMTTMES.md)。
+
+Xorshift定期送信はStore Monitor・Notify・共通Outboxを共有し、seedと送信予約を同じSQLite transactionで保存する。[計算・再起動・停止](../src/oc/docs/XORSHIFT.md)。

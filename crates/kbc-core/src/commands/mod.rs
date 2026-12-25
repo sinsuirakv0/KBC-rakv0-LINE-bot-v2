@@ -76,6 +76,7 @@ pub fn prepare(
     let known = matches!(
         name,
         "gmttmes"
+            | "xorshift"
             | "skd"
             | "niseclub"
             | "gatya"
@@ -128,6 +129,14 @@ pub fn prepare(
         } else {
             CommandPlan::Push(args.into_iter().map(str::to_owned).collect())
         };
+    }
+    if name == "xorshift" {
+        if args.first().is_some_and(|arg| arg.eq_ignore_ascii_case("mes")) {
+            return CommandPlan::Ignore;
+        }
+        let body = crate::oc::xorshift::calculate(&args)
+            .unwrap_or_else(|| content.command_help("xorshift").unwrap_or_default());
+        return CommandPlan::Text(vec![(body, now)]);
     }
     if name == "gmttmes" {
         return CommandPlan::Ignore;

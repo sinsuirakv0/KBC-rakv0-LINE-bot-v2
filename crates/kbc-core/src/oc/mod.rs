@@ -2,6 +2,7 @@
 mod bot;
 mod bot_management;
 pub(crate) mod gmtt;
+pub(crate) mod xorshift;
 mod commands;
 mod id;
 pub(crate) use id::select as select_id;
@@ -118,6 +119,7 @@ enum Session {
 }
 pub fn initialize(db: &Connection) -> Result<()> {
     gmtt::initialize(db)?;
+    xorshift::initialize(db)?;
     id::initialize(db)?;
     test::initialize(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS oc_settings(square TEXT PRIMARY KEY,payload TEXT NOT NULL);
@@ -498,6 +500,7 @@ pub fn ingest(
         .or_else(|| store_setting::parse(text))
         .or_else(|| bot::parse(text))
         .or_else(|| gmtt::parse(text))
+        .or_else(|| xorshift::parse(text))
         .or_else(|| id::parse(text))
         .or_else(|| test_reply::parse(text))
         .or_else(|| test::parse(text))
@@ -600,7 +603,8 @@ pub fn complete(
     resolving: bool,
     now: i64,
 ) -> Result<()> {
-    if gmtt::complete(runtime, tx, action, result, now)? {
+    if gmtt::complete(runtime, tx, action, result, now)?
+        || xorshift::complete(tx, action, result, now)? {
         return Ok(());
     }
     let message_catalog = &runtime.content.messages;
@@ -712,6 +716,8 @@ pub fn complete(
                 bot_management::execute(runtime, tx, &mut job, now)
             } else if job.input.name == "gmttmes" {
                 gmtt::execute(runtime, tx, &job, now)
+            } else if job.input.name == "xorshift-mes" {
+                xorshift::execute(runtime, tx, &job, now)
             } else if job.input.name == "bot-name" {
                 bot::execute(runtime, tx, &mut job, now)
             } else if job.input.name == "id" {

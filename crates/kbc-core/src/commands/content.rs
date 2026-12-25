@@ -24,6 +24,7 @@ impl ContentCatalog {
             matches!(
                 key.as_str(),
                 "gmttmes"
+                    | "xorshift"
                     | "niseclub"
                     | "pushsetting"
                     | "push"
@@ -52,6 +53,7 @@ impl ContentCatalog {
         for key in [
             "index",
             "gmttmes",
+            "xorshift",
             "niseclub",
             "pushsetting",
             "push",

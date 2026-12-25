@@ -88,3 +88,8 @@ purge.cancelled = "リプライによる停止、または制御メッセージ�
 
 niseclub.link = "{url}"
 niseclub.unavailable = "URLkeyの生成設定が未設定です。Bot管理者に連絡してください。"
+
+xorshift.started = "Xorshift定期送信を開始しました。初期シード: {seed} / 間隔: {seconds}秒"
+xorshift.stopped = "Xorshift定期送信を停止しました。"
+xorshift.inactive = "Xorshift定期送信は実行されていません。"
+xorshift.capacity = "Xorshift定期送信の実行数が上限に達しました。"

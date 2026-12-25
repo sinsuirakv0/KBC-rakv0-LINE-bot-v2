@@ -562,6 +562,8 @@ impl Runtime {
                 let next: Option<(String, String, i64)> = db.query_row(
                     "SELECT a.id,a.payload,a.due FROM actions a WHERE a.status='queued'
                     AND json_extract(a.payload,'$.type')<>'prepareMedia'
+                    AND NOT (a.event_id LIKE 'xorshift:%' AND EXISTS
+                        (SELECT 1 FROM bot_stops WHERE chat IN ('*',a.chat)))
                     AND ?1=COALESCE(json_extract(a.payload,'$.type')='ocApi'
                         AND json_extract(a.payload,'$.request.type') IN ('context','member','chats','members','joinedChats','inspect','reactions','history'),0)
                     AND (?1=1 OR NOT EXISTS (SELECT 1 FROM actions b WHERE b.chat=a.chat AND b.status IN ('claimed','sending')))
@@ -583,6 +585,13 @@ impl Runtime {
                             && (!oc::gmtt::active(&db, chat_id, event_id)? || permissions::stopped(&db, chat_id)?)
                         {
                             db.execute("UPDATE actions SET status='failed',code='GmttStopped',payload='',completed=?2 WHERE id=?1", params![id,now_ms()])?;
+                            continue;
+                        }
+                        if let CoreAction::SendMessage { event_id, chat_id, .. } = &action
+                            && event_id.starts_with("xorshift:")
+                            && !oc::xorshift::active(&db, chat_id, event_id)?
+                        {
+                            db.execute("UPDATE actions SET status='failed',code='XorshiftStopped',payload='',completed=?2 WHERE id=?1", params![id,now_ms()])?;
                             continue;
                         }
                         if let CoreAction::SendMessage {
