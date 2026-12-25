@@ -80,6 +80,9 @@ client.square.updateSquareMember = async options => gate.run("updateSquareMember
   }
   gate.beforeFetch(); assert.equal(core.stats().sendingActions, 1);
   if (!profile) {
+    assert.deepEqual(options?.request?.updatedAttrs, [5]);
+    assert.deepEqual(options?.request?.updatedPreferenceAttrs, []);
+    assert.equal(updated.role, undefined);
     membershipCalls.push(updated.squareMemberMid);
     if (failMembershipVerification) unverifiedMember = updated.squareMemberMid;
     if (membershipRejection !== undefined) throw Object.assign(new Error("RequestError"), { data: { errorCode: membershipRejection } });
@@ -534,6 +537,48 @@ try {
   await deliverAction(client, core, gate, ping, service); assert.equal(core.stats().queryingActions, 1);
   core.shutdown(); core = createCore(config); await drain(); assert(settings().media);
   assert.equal((db.prepare("SELECT count(*) AS n FROM oc_test_squares").get() as { n: number }).n, 1);
+  // 手動kickはOC roleの残存だけで止めず、処分の種類を明示してLINEへ送る。
+  states.set(co, "LEFT");
+  const leftCoCalls = membershipCalls.length;
+  await message(`!oc kick ${co} 退会済み副官`, mod);
+  const leftCo = await drain();
+  assert.equal(membershipCalls.length - leftCoCalls, 1);
+  assert(leftCo.some(action => action.type === "ocApi" && action.request.type === "membership" && action.request.memberId === co && action.request.state === "BANNED"));
+  assert(texts(leftCo).includes("成功"));
+  states.delete(co);
+  // 参加中の管理者・副官に対するLINEの拒否は失敗として返し、権限を変更しない。
+  membershipRejection = "FORBIDDEN";
+  for (const target of [admin, co]) {
+    const calls = membershipCalls.length;
+    await message(`!oc kick ${target} --kickout`, mod);
+    const refused = await drain();
+    assert.equal(membershipCalls.length - calls, 1);
+    assert(texts(refused).includes("失敗") && texts(refused).includes("API: FORBIDDEN"));
+  }
+  membershipRejection = undefined;
+  for (const flag of ["--kickout", "--kick-out", "--no-ban"]) {
+    await message(`o.oc kick ${user} ${flag} テスト理由`, mod);
+    const kicked = await drain();
+    assert(kicked.some(action => action.type === "ocApi" && action.request.type === "membership" && action.request.memberId === user && action.request.state === "KICK_OUT"));
+    assert.equal(states.get(user), "KICK_OUT");
+    assert(texts(kicked).includes("強制退会結果（再参加禁止なし）") && texts(kicked).includes("成功"));
+    assert(!texts(kicked).includes(flag));
+    const history = db.prepare("SELECT operation,reason FROM oc_history WHERE target=? ORDER BY id DESC LIMIT 1").get(user);
+    assert.equal(history?.operation, "manual-kick"); assert.equal(history?.reason, "テスト理由");
+    states.delete(user);
+  }
+  await message("!oc kick history", mod);
+  assert(texts(await drain()).includes("操作: 強制退会（再参加禁止なし）"));
+  // Bot自身・BOT権限保持者・未知roleは引き続き保護。実行者の権限も変えない。
+  roles.set(user, "UNKNOWN");
+  const protectedCalls = membershipCalls.length;
+  await message(`!oc kick ${bot} ${mod} ${user} --kickout`, mod);
+  assert(texts(await drain()).includes("保護対象"));
+  assert.equal(membershipCalls.length, protectedCalls);
+  roles.set(user, "MEMBER");
+  await message(`!oc kick ${user} --kickout`, admin);
+  assert(texts(await drain()).includes("実行権限"));
+  assert.equal(membershipCalls.length, protectedCalls);
   // 更新応答の処分状態が一致すれば、プロフィール欠落だけでunknownにしない。
   membershipResponse = "partial";
   const partialLookups = memberLookups.filter(id => id === user).length;

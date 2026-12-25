@@ -31,7 +31,7 @@
 | !oc watch early / danger / cohort / report on / off | 即抜け、初参加危険語、一斉参加、危険語通報の個別切替 |
 | !oc mute @対象 170 / 0:17 / 8/7-0:17 / inf | 数字は分、時刻・日付はJST、infは無期限。offで解除 |
 | !oc mute list [ページ] | 20人ずつ表示 |
-| !oc kick @対象 理由 | 直接BANNEDへ更新。メンションまたはpで始まるMID、1回8人まで |
+| !oc kick @対象 [--kickout] 理由 | 既定は直接BANNED、--kickoutでKICK_OUTのみ。--kick-out / --no-banも可。メンションまたはpで始まるMID、1回8人まで |
 | !oc history / kick history | historyは直近15件、kick historyは処分だけ直近10件。名前・MID・実行者・理由・結果を表示。旧hisも可 |
 
 joinmes / joinmsg / joinmessage、leavemes / leftmes / exitmes系、link / linkurl / adlink、mediadel / mediaburstはalias。kicktestは処分APIを呼ばず、kickの使い方案内だけを返す。`!oc url`へのURL直書きは行わず、addで範囲を明示する。期限は単一引数の `YYYY/M/D-H:MM` にも対応する。
@@ -52,7 +52,7 @@ URLはNFKCで抽出し、同じorigin（scheme・host・port）のHTTPSだけを
 - earlyは、OC全体LEFTまたは設定した本OCトークのLEFTを契機に現在のOC全体LEFTを照会する。記録した参加から5分以内（ちょうど5分を含む）は初参加・再参加・初参加未確認を区別せずBANNED。5分超〜30分は従来どおり初参加確認済みだけ審議し、再参加者・未確認は副官ログのみ。サブトーク退出をOC全体退会とみなさない。
 - 初参加3人以上が2分以内に参加すると30分監視。危険語・URL・招待らしい投稿を副官部屋へ通知し、一斉参加だけで自動処分しない。
 
-副官部屋のURL審議は1 exact / 2 path / 3 prefix / 4 domain / 5却下。処分審議は再参加禁止 / 無視 / 解除。解除は依頼を記録するだけで、BANNED解除APIは実装していない。審議権限と現在の対象所属を再確認する。kick対象のBot・管理者・副官・BOT管理権限・未知roleは保護する。
+副官部屋のURL審議は1 exact / 2 path / 3 prefix / 4 domain / 5却下。処分審議は再参加禁止 / 無視 / 解除。解除は依頼を記録するだけで、BANNED解除APIは実装していない。審議権限と現在の対象所属を再確認する。自動処分・審議はBot・管理者・副官・BOT管理権限・未知roleを保護する。手動kickはBot・BOT管理権限・未知roleの保護を維持するが、既知のOC ADMIN / CO_ADMINはLINE側の権限判定に委ねる。
 
 参加者一覧の常時巡回、旧polling heartbeat、thread/VOOMのノートURL削除は持ち込まない。投稿から独立したトークイベントの補助取得は [Adapter](../../../../../apps/line/docs/ADAPTER.md) で扱う。ノート削除は旧実装でも暫定的で権限免除を確認できないため後続調査とする。probe / identityは利用者指定で後回し。PUSHが必ず全参加・退出を通知する保証はなく、実OCでイベント種別と処分の見逃しを観測する。
 
@@ -84,7 +84,7 @@ SQLiteのoc_settings / oc_notifications / oc_sessions / oc_members / oc_presence
 
 通常応答は入力へのreplyを付けない。入力側の番号リプライは継続する。原因投稿を残す一斉参加の副官通知だけは同じOCのサブトークをまたぐreplyに結び付ける。削除した原因投稿へreplyしない。通知本文はmention→短縮ID→本文の順。KICK_OUT / BANNEDは通常のLEFT通知へ変換せず、別種のログを残す。
 
-手動kickは直接BANNED、結果に名前・MID・理由、副官ログに実行者・実行トークを含める。通信後の不明結果は成功と書かない。muteは期限・残り時間を表示し、警告はmention付き、60秒抑制、実送信ID確定後15秒で共通DeleteActionにより管理者削除する。左記の警告削除は独立したTimerを増やさない。oc_historyへ名前・実行者名・理由の列を追加し、旧DBは起動時に不足列だけ追加する。
+手動kickは既定で直接BANNED（manual-ban）、--kickout（--kick-out / --no-banも可）でKICK_OUTのみ（manual-kick）。オプションは理由から除外し、結果に処分の種類・名前・MID・理由、副官ログに実行者・実行トークを含める。履歴にも両種類を記録・表示する。通信後の不明結果は成功と書かない。muteは期限・残り時間を表示し、警告はmention付き、60秒抑制、実送信ID確定後15秒で共通DeleteActionにより管理者削除する。左記の警告削除は独立したTimerを増やさない。oc_historyへ名前・実行者名・理由の列を追加し、旧DBは起動時に不足列だけ追加する。
 
 leftmessageと処分審議の旧aliasを復元した。BANNED解除は引き続き依頼記録だけ。[旧コード・GPT調査との照合](../../../../../docs/research/OC_LEGACY_COMPATIBILITY_2026_10_03.md)、[!idの関数・範囲](ID.md)。smoke:ocでkicktest非処分、通常送信、同OCのサブトーク参照・名前検索、mute警告清掃、BANNED非退出通知、再参加者非処分を既存シナリオへ追加して検証する。
 
@@ -155,3 +155,11 @@ commands::targetのoff / del / remove / 解除は、対象MIDの保存された�
 再参加を本トークJOINEDだけで観測すると、OC全体presenceには前回のLEFTが残る。この後のOC全体LEFTを単純な同一状態の重複として捨てていた。`member_event`は監視ON・OC全体または本トークのLEFTに限り、前回通知より新しく今回退出以前のJOINEDが`oc_members`にあれば、新しい退出として受理する。同じ退出の重複は従来どおり抑止する。既存smoke:ocで本トークだけの再参加→OC全体退出もBANNEDとなることを検証する。
 
 検証結果: Native release build、Core/ProtocolのClippy（release/all-targets/警告拒否）、TypeScript check/build、Rust format、smoke:oc / smoke:messages / smoke、文面キー・BOM・資料リンク検査が成功。本トークだけの再参加ケースは修正前NativeでLEFTのまま、修正後はBANNEDとなった。実LINEでの退出・処分と本番配備は未実施。
+
+## 2026-12-25 手動kickの権限判定とKICK_OUT指定
+
+退会済みの対象に副官等のroleが残る場合も、`commands::target`は手動kickに限り既知のOC ADMIN / CO_ADMINを事前拒否しない。同OC・対象MID・revisionの確認、実行者のBOT mod以上、Bot自身・BOT権限保持者・未知roleの保護は維持する。LINE側の拒否は既存のAPI code付き結果として返す。roleを書き換えるAPI、KICK_OUTからBANNEDへの自動切替、処分再試行は追加しない。
+
+`commands::execute`は--kickout / --kick-out / --no-banを対象指定・理由から除き、`manual-kick`として既存Jobに保存する。オプションなしは従来の`manual-ban`。同一のmembership要求・AdapterでKICK_OUTまたはBANNEDを送る。履歴・副官ログ・結果文面で両処分を区別し、自動処分・審議の保護条件に影響させない。
+
+回帰テスト（smoke:oc）に退会済み副官、管理者・副官へのLINE側FORBIDDEN、各オプション、履歴、保護対象・実行権限維持を追加。文面キー・schema・BOMと追加TypeScriptの構文は確認済み。Rust toolchainがない環境のためNative buildとsmoke:ocの実行、実LINEの処分確認は未実施。

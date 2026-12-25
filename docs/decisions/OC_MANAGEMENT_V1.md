@@ -10,7 +10,7 @@ OC APIは型付きOcRequest/Resultを既存Outboxへ接続する。解析・権�
 
 権限は旧版を維持する。kickはBOT mod以上、muteはBOT mod以上またはOC ADMIN、設定変更はBOT mod以上またはOC ADMIN/CO_ADMIN、setup・副官部屋・入退室設定・審議はBOT adminまたはOC ADMIN/CO_ADMIN。BOT権限は明示した機密permissionsファイルから読む。旧コードの個人MIDを公開ソースへコピーしない。
 
-旧資料と異なり、現行ocSquareBan.tsの手動kickは直接BANNED。通常の危険語自動処分はKICK_OUTだけ、確認リプライでBANNED。即抜けはOC全体の退会を確認でき、記録した参加から5分以内ならBANNED。2026-10-17の利用者指定により、初参加・再参加・初参加未確認を区別しない方式へ変更した。情報不足で新規参加者が除外される問題を避ける代わりに、再参加者も同じ処分になる。5分超の審議条件・対象保護は維持する。サブトーク退室からOC退会を推測しない。PUSHから得られない参加を常時巡回で補う処理は今回持ち込まず、検知範囲を実運用で観測する。
+旧資料と異なり、現行ocSquareBan.tsの手動kickは直接BANNED。2026-12-25の利用者指定により、V2の手動kickでは既定の直接BANNEDを維持して、--kickout（--kick-out / --no-ban）指定時のみKICK_OUTに切り替える。退会済み対象にOC副官等のroleが残っていても、既知のOC ADMIN / CO_ADMINは手動kickの対象保護条件から外し、実際の権限はLINE側に委ねる。実行者のBOT mod以上、Bot自身・BOT権限保持者・未知role・OC不一致の保護、自動処分と審議の条件は維持する。LINEの拒否を成功扱いせず、roleを変更するAPIも呼ばない。通常の危険語自動処分はKICK_OUTだけ、確認リプライでBANNED。即抜けはOC全体の退会を確認でき、記録した参加から5分以内ならBANNED。2026-10-17の利用者指定により、初参加・再参加・初参加未確認を区別しない方式へ変更した。情報不足で新規参加者が除外される問題を避ける代わりに、再参加者も同じ処分になる。5分超の審議条件・対象保護は維持する。サブトーク退室からOC退会を推測しない。PUSHから得られない参加を常時巡回で補う処理は今回持ち込まず、検知範囲を実運用で観測する。
 
 新しい呼び方はjoin/leave、media on/off、main、historyなどに整理し、従来のjoinmes/leavemes/del/hisもaliasとして受け付ける。setupと副官部屋の対象選択、審議は送信済みの本人・トーク・最新promptへのリプライを使う。通常の数字や別人の返信は設定変更にしない。
 

@@ -178,6 +178,11 @@
   ],
   "commands.next_target_03": [],
   "commands.next_target_04": [],
+  "commands.next_target_kickout": [
+    "arg0",
+    "arg1"
+  ],
+  "commands.next_target_kickout_log": [],
   "commands.reason_01": [],
   "commands.reason_02": [],
   "commands.reason_03": [],
@@ -209,6 +214,7 @@
   "commands.show_history_06": [],
   "commands.show_history_07": [],
   "commands.show_history_08": [],
+  "commands.show_history_kickout": [],
   "commands.status_01": [
     "arg0",
     "arg1",

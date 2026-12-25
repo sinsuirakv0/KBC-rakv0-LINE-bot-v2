@@ -505,7 +505,9 @@ pub fn execute(runtime: &Runtime, tx: &Transaction<'_>, job: &mut Job, now: i64)
             if matches!(arg, "his" | "history") {
                 return show_history(message_catalog, tx, job, now);
             }
-            job.operation = "manual-ban".into();
+            let kickout = job.input.args.iter().any(|arg| kickout_option(arg));
+            job.input.args.retain(|arg| !kickout_option(arg));
+            job.operation = (if kickout { "manual-kick" } else { "manual-ban" }).into();
             job.targets = targets(job);
             if job.targets.is_empty() || job.targets.len() > 8 {
                 return reply(
@@ -590,6 +592,9 @@ fn save_notification(
     }
     Ok(true)
 }
+fn kickout_option(arg: &str) -> bool {
+    matches!(arg, "--kickout" | "--kick-out" | "--no-ban")
+}
 pub(super) fn targets(job: &Job) -> Vec<String> {
     let mut result = Vec::new();
     if let CoreEvent::MessageReceived { mentions, .. } = &job.event {
@@ -653,17 +658,28 @@ pub fn next_target(
             now,
         )
     } else {
-        let text = if job.operation == "manual-ban" {
-            message!(
-                message_catalog,
-                "commands.next_target_01",
-                arg0 = job.results.join("\n"),
-                arg1 = if reason(message_catalog, job).is_empty() {
-                    message!(message_catalog, "common.not_specified").into()
-                } else {
-                    reason(message_catalog, job)
-                }
-            )
+        let text = if matches!(job.operation.as_str(), "manual-ban" | "manual-kick") {
+            let reason = reason(message_catalog, job);
+            let reason = if reason.is_empty() {
+                message!(message_catalog, "common.not_specified").into()
+            } else {
+                reason
+            };
+            if job.operation == "manual-kick" {
+                message!(
+                    message_catalog,
+                    "commands.next_target_kickout",
+                    arg0 = job.results.join("\n"),
+                    arg1 = reason
+                )
+            } else {
+                message!(
+                    message_catalog,
+                    "commands.next_target_01",
+                    arg0 = job.results.join("\n"),
+                    arg1 = reason
+                )
+            }
         } else {
             job.results.join("\n")
         };
@@ -680,10 +696,10 @@ pub fn next_target(
                 message!(
                     message_catalog,
                     "commands.next_target_02",
-                    arg0 = if job.operation == "manual-ban" {
-                        message!(message_catalog, "commands.next_target_03")
-                    } else {
-                        message!(message_catalog, "commands.next_target_04")
+                    arg0 = match job.operation.as_str() {
+                        "manual-ban" => message!(message_catalog, "commands.next_target_03"),
+                        "manual-kick" => message!(message_catalog, "commands.next_target_kickout_log"),
+                        _ => message!(message_catalog, "commands.next_target_04"),
                     },
                     arg1 = identity(&job.event).1,
                     arg2 = context.actor.name,
@@ -832,8 +848,12 @@ pub fn target(
         }
         return reply(tx, job, text, now);
     }
+    // 手動処分のOC管理者・副官はLINE側の権限判定に委ねる。自動処分の保護は維持する。
+    let role = policy::role_rank(&member.role);
+    let manual = matches!(job.operation.as_str(), "manual-ban" | "manual-kick");
     if member.member_id == context.bot_member_id
-        || policy::role_rank(&member.role) != 1
+        || role == 0
+        || (!manual && role != 1)
         || crate::permissions::rank(
             tx,
             &member.square_id,
@@ -856,7 +876,7 @@ pub fn target(
     if job.operation == "left-check" {
         return moderation::confirm_left(message_catalog, tx, job, &member, now);
     }
-    let state = if job.operation == "danger-kick" {
+    let state = if matches!(job.operation.as_str(), "danger-kick" | "manual-kick") {
         "KICK_OUT"
     } else {
         "BANNED"
@@ -1031,7 +1051,7 @@ fn show_history(
 ) -> Result<()> {
     let square = &job.context.as_ref().ok_or("MissingOcContext")?.square_id;
     let kick_only = job.input.name == "kick";
-    let mut query=tx.prepare("SELECT target,operation,status,detail,at,target_name,actor_name,reason,actor FROM oc_history WHERE square=?1 AND (?2=0 OR operation IN ('manual-ban','danger-kick','left-ban','case-ban')) ORDER BY id DESC LIMIT ?3")?;
+    let mut query=tx.prepare("SELECT target,operation,status,detail,at,target_name,actor_name,reason,actor FROM oc_history WHERE square=?1 AND (?2=0 OR operation IN ('manual-ban','manual-kick','danger-kick','left-ban','case-ban')) ORDER BY id DESC LIMIT ?3")?;
     let rows = query
         .query_map(
             params![square, kick_only, if kick_only { 10 } else { 15 }],
@@ -1044,6 +1064,7 @@ fn show_history(
                     operation = match r.get::<_, String>(1)?.as_str() {
                         "danger-kick" => message!(message_catalog, "commands.show_history_02"),
                         "manual-ban" => message!(message_catalog, "commands.show_history_03"),
+                        "manual-kick" => message!(message_catalog, "commands.show_history_kickout"),
                         "left-ban" | "case-ban" =>
                             message!(message_catalog, "commands.show_history_04"),
                         "bot-name" => message!(message_catalog, "commands.show_history_05"),

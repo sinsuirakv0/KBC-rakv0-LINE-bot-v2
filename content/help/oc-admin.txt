@@ -41,6 +41,9 @@
   未参加トーク・スレッド内・取得不能な古い投稿は対象外。上限や停止は返信で案内。
 !oc kick @対象 理由 / kick pで始まるMID 理由
   直接再参加禁止へ更新。BOT mod以上・1回8人まで
+!oc kick @対象 --kickout 理由
+  強制退会のみ（再参加禁止なし）。--kick-out / --no-ban も可。
+  対象のOC管理者・副官権限はLINE側で判定。Bot自身・BOT権限保持者・未知roleは保護。
 !oc history / kick history
   最近の操作結果
 
