@@ -1,10 +1,10 @@
 ﻿use crate::messages::message;
 mod bot;
 mod bot_management;
-pub(crate) mod gmtt;
-pub(crate) mod xorshift;
 mod commands;
+pub(crate) mod gmtt;
 mod id;
+pub(crate) mod xorshift;
 pub(crate) use id::select as select_id;
 mod legacy;
 mod moderation;
@@ -501,6 +501,20 @@ pub fn ingest(
         .or_else(|| bot::parse(text))
         .or_else(|| gmtt::parse(text))
         .or_else(|| xorshift::parse(text))
+        .or_else(|| {
+            use crate::abyss_model::{BorderCommand, parse_args};
+            let args = crate::abyss_border::args(text)?;
+            let (operation, region) = match parse_args(&args) {
+                BorderCommand::Set(region) => ("set", region),
+                BorderCommand::Del(region) => ("del", region),
+                _ => return None,
+            };
+            Some(Input {
+                name: "abyssborder-setting".into(),
+                args: vec![operation.into(), region.key().into()],
+                body: String::new(),
+            })
+        })
         .or_else(|| id::parse(text))
         .or_else(|| test_reply::parse(text))
         .or_else(|| test::parse(text))
@@ -604,7 +618,8 @@ pub fn complete(
     now: i64,
 ) -> Result<()> {
     if gmtt::complete(runtime, tx, action, result, now)?
-        || xorshift::complete(tx, action, result, now)? {
+        || xorshift::complete(tx, action, result, now)?
+    {
         return Ok(());
     }
     let message_catalog = &runtime.content.messages;
@@ -716,6 +731,25 @@ pub fn complete(
                 bot_management::execute(runtime, tx, &mut job, now)
             } else if job.input.name == "gmttmes" {
                 gmtt::execute(runtime, tx, &job, now)
+            } else if job.input.name == "abyssborder-setting" {
+                if bot_rank(tx, &job)? < 2 {
+                    return reply(
+                        tx,
+                        &job,
+                        message!(message_catalog, "common.bot_admin_only"),
+                        now,
+                    );
+                }
+                let body = crate::abyss_border::configure(
+                    runtime,
+                    tx,
+                    identity(&job.event).1,
+                    crate::abyss_model::Region::parse(&job.input.args[1])
+                        .ok_or("InvalidAbyssRegion")?,
+                    job.input.args[0] == "set",
+                    now,
+                )?;
+                reply(tx, &job, body, now)
             } else if job.input.name == "xorshift-mes" {
                 xorshift::execute(runtime, tx, &job, now)
             } else if job.input.name == "bot-name" {

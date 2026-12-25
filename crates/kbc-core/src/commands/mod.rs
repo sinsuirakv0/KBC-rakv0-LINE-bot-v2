@@ -77,6 +77,7 @@ pub fn prepare(
         name,
         "gmttmes"
             | "xorshift"
+            | "abyssborder"
             | "skd"
             | "niseclub"
             | "gatya"
@@ -130,8 +131,14 @@ pub fn prepare(
             CommandPlan::Push(args.into_iter().map(str::to_owned).collect())
         };
     }
+    if name == "abyssborder" {
+        return CommandPlan::Ignore; // DBの共通ボーダー処理で受付する。
+    }
     if name == "xorshift" {
-        if args.first().is_some_and(|arg| arg.eq_ignore_ascii_case("mes")) {
+        if args
+            .first()
+            .is_some_and(|arg| arg.eq_ignore_ascii_case("mes"))
+        {
             return CommandPlan::Ignore;
         }
         let body = crate::oc::xorshift::calculate(&args)

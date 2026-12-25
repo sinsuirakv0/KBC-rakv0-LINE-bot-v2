@@ -12,6 +12,8 @@ use kbc_protocol::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::sync::Notify;
 
+mod abyss_border;
+mod abyss_model;
 mod asset_platform;
 mod assets;
 mod commands;
@@ -39,6 +41,7 @@ pub struct Runtime {
     database: Mutex<Connection>,
     runtime_status: Mutex<Option<RuntimeStatus>>,
     wake: Notify,
+    abyss_border_wake: Notify,
     stopped: AtomicBool,
     next_cleanup_ms: AtomicI64,
     max_retained_events: u32,
@@ -131,6 +134,7 @@ impl Runtime {
         )?;
         permissions::initialize(&mut db, config.permissions_path.as_deref())?;
         oc::initialize(&db)?;
+        abyss_border::initialize(&db)?;
         commands::sessions::initialize(&db)?;
         logs::initialize(&db)?;
         store_update::initialize(&db)?;
@@ -162,6 +166,7 @@ impl Runtime {
             database: Mutex::new(db),
             runtime_status: Mutex::new(None),
             wake: Notify::new(),
+            abyss_border_wake: Notify::new(),
             stopped: AtomicBool::new(false),
             next_cleanup_ms: AtomicI64::new(0),
             max_retained_events,
@@ -419,6 +424,9 @@ impl Runtime {
         plan: commands::CommandPlan,
         now: i64,
     ) -> Result<()> {
+        if abyss_border::handle(self, tx, event, now)? {
+            return Ok(());
+        }
         let (event_id, chat_id, _, _, _) = oc::identity(event);
         // 通常会話・OC管理・pingでは索引を読まない。検索候補はこの処理中だけ保持する。
         let needs_search = matches!(plan, commands::CommandPlan::Search(_))
@@ -580,14 +588,29 @@ impl Runtime {
                     Some((id, payload, due)) if due <= now_ms() => {
                         let action: CoreAction = serde_json::from_str(&payload)?;
                         // 停止済み・世代変更済みの定期ログを再待機から復活させない。
-                        if let CoreAction::SendMessage { event_id, chat_id, .. } = &action
+                        if let CoreAction::SendMessage {
+                            event_id, chat_id, ..
+                        } = &action
+                            && event_id.starts_with("abyss-border:")
+                            && (!abyss_border::active(&db, chat_id, event_id)?
+                                || permissions::stopped(&db, chat_id)?)
+                        {
+                            db.execute("UPDATE actions SET status='failed',code='AbyssBorderStopped',payload='',completed=?2 WHERE id=?1", params![id,now_ms()])?;
+                            continue;
+                        }
+                        if let CoreAction::SendMessage {
+                            event_id, chat_id, ..
+                        } = &action
                             && event_id.starts_with("gmtt:")
-                            && (!oc::gmtt::active(&db, chat_id, event_id)? || permissions::stopped(&db, chat_id)?)
+                            && (!oc::gmtt::active(&db, chat_id, event_id)?
+                                || permissions::stopped(&db, chat_id)?)
                         {
                             db.execute("UPDATE actions SET status='failed',code='GmttStopped',payload='',completed=?2 WHERE id=?1", params![id,now_ms()])?;
                             continue;
                         }
-                        if let CoreAction::SendMessage { event_id, chat_id, .. } = &action
+                        if let CoreAction::SendMessage {
+                            event_id, chat_id, ..
+                        } = &action
                             && event_id.starts_with("xorshift:")
                             && !oc::xorshift::active(&db, chat_id, event_id)?
                         {

@@ -115,3 +115,5 @@ niseclubは組込みコマンドとして予約し、help/niseclub.txtを必須�
 `!gmttmes 秒 / del`（`o.gmttmes`も可）は現在のOCのBOT管理者専用。文面CSV・名前取得・定期送信は[探検ログ](../../oc/docs/GMTTMES.md)を参照。
 
 `!xorshift シード 回数/範囲`は通常Talk・OC共通。`!xorshift mes シード 秒 / mes del`はOCのBOT管理者専用。[計算と定期送信](../../oc/docs/XORSHIFT.md)を参照。
+
+`!abyssborder` は公開済みの共通ボーダーを表示する。OCのBOT管理者専用の `set / del` で毎時通知を設定する。[共通データ形式・状態と検証](../../../../../docs/implementation/ABYSS_BORDER.md)。

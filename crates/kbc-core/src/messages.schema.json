@@ -976,5 +976,11 @@
   "xorshift.started": ["seed", "seconds"],
   "xorshift.stopped": [],
   "xorshift.inactive": [],
-  "xorshift.capacity": []
+  "xorshift.capacity": [],
+  "abyssborder.unconfigured": [],
+  "abyssborder.capacity": [],
+  "abyssborder.started": ["region"],
+  "abyssborder.stopped": ["region"],
+  "abyssborder.busy": [],
+  "abyssborder.failed": []
 }

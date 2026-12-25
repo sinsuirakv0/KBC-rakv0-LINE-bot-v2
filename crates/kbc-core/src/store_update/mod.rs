@@ -214,7 +214,8 @@ impl Runtime {
             self.schedule_loop(),
             self.push_loop(),
             self.gmtt_loop(),
-            self.xorshift_loop()
+            self.xorshift_loop(),
+            self.abyss_border_loop()
         );
         self.store_worker_active
             .store(false, std::sync::atomic::Ordering::Release);

@@ -273,6 +273,8 @@ impl AssetService {
         let url = Url::parse(url).map_err(|e| AssetError::new("URL", e))?;
         if url.scheme() != "https"
             || !(matches!(url.host_str(), Some("play.google.com" | "itunes.apple.com"))
+                || (method == reqwest::Method::GET
+                    && crate::abyss_model::source_url().as_deref() == Some(url.as_str()))
                 || (url.host_str() == Some("raw.githubusercontent.com")
                     && [
                         "/sinsuirakv0/KBC-rakv0-event/",

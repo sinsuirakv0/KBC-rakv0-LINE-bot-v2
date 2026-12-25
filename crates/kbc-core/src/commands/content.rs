@@ -25,6 +25,7 @@ impl ContentCatalog {
                 key.as_str(),
                 "gmttmes"
                     | "xorshift"
+                    | "abyssborder"
                     | "niseclub"
                     | "pushsetting"
                     | "push"
@@ -54,6 +55,7 @@ impl ContentCatalog {
             "index",
             "gmttmes",
             "xorshift",
+            "abyssborder",
             "niseclub",
             "pushsetting",
             "push",
