@@ -3,6 +3,22 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const HOUR_MS: i64 = 3_600_000;
 pub(crate) const CACHE_MS: i64 = 600_000;
+const DEFAULT_SOURCE_URL: &str = "https://kbc-rakv0.pages.dev/api/ranking/abyss-border";
+
+// UTCとJSTは整数時間差なので、同じ境界が毎時00分になる。
+pub(crate) fn hourly_slot(now: i64) -> Option<i64> {
+    (now.rem_euclid(HOUR_MS) < 60_000).then_some(now.div_euclid(HOUR_MS))
+}
+pub(crate) fn until_next_hour(now: i64) -> u64 {
+    (HOUR_MS - now.rem_euclid(HOUR_MS)) as u64
+}
+pub(crate) fn event_in_slot(event: &str, now: i64) -> bool {
+    let hour = event
+        .split(':')
+        .nth(3)
+        .and_then(|part| part.parse::<i64>().ok());
+    hour.is_some() && hour == hourly_slot(now)
+}
 const PERCENTILES: [u8; 15] = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 5, 4, 3, 2, 1];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -251,7 +267,10 @@ fn delta(current: u16, previous: u16, unit: &str) -> String {
 }
 
 pub(crate) fn source_url() -> Option<String> {
-    let value = std::env::var("KBC_ABYSS_BORDER_URL").ok()?;
+    let value = std::env::var("KBC_ABYSS_BORDER_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_SOURCE_URL.to_owned());
     let url = reqwest::Url::parse(&value).ok()?;
     (url.scheme() == "https"
         && matches!(
@@ -269,6 +288,17 @@ pub(crate) fn source_url() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hourly_slots_are_strict() {
+        assert_eq!(hourly_slot(HOUR_MS), Some(1));
+        assert_eq!(hourly_slot(HOUR_MS + 59_999), Some(1));
+        assert_eq!(hourly_slot(HOUR_MS + 60_000), None);
+        assert_eq!(until_next_hour(HOUR_MS + 60_000), 3_540_000);
+        assert!(event_in_slot("abyss-border:jp:123:1", HOUR_MS + 1));
+        assert!(!event_in_slot("abyss-border:jp:123:1", HOUR_MS + 60_000));
+        assert!(!event_in_slot("abyss-border:jp:123:1", HOUR_MS * 2));
+    }
+
     #[test]
     fn region_commands_and_inactive_status() {
         assert_eq!(parse_args(&[]), BorderCommand::Show(Region::Jp));

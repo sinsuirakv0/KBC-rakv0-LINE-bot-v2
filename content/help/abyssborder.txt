@@ -1,5 +1,5 @@
 ﻿o.abyssborder [jp/en/kr/tw] 最新ボーダー
-o.abyssborder set [jp/en/kr/tw] 1時間ごとの通知を登録（BOT管理者のみ）
+o.abyssborder set [jp/en/kr/tw] 毎時00分の通知を登録（BOT管理者のみ）
 o.abyssborder del [jp/en/kr/tw] 指定地域の通知を停止（BOT管理者のみ）
 地域省略時はjp。開催期間外は待機して再開時に自動復帰します。
 !でも実行できます。

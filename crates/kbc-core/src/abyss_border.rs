@@ -1,6 +1,7 @@
 // 共通の読み取り専用ボーダーJSONを参照する。ネットワークをDB transaction内で待たない。
 use crate::abyss_model::{
-    BorderCommand, CACHE_MS, HOUR_MS, Region, RegionalFeed, parse_args, source_url,
+    BorderCommand, CACHE_MS, HOUR_MS, Region, RegionalFeed, event_in_slot, hourly_slot, parse_args,
+    source_url, until_next_hour,
 };
 use crate::{Result, Runtime, messages::message};
 use kbc_protocol::CoreEvent;
@@ -21,6 +22,9 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
 }
 
 pub(crate) fn active(db: &Connection, chat: &str, event: &str) -> Result<bool> {
+    if !event_in_slot(event, crate::now_ms()) {
+        return Ok(false);
+    }
     let Some(region) = event.split(':').nth(1).and_then(Region::parse) else {
         return Ok(false);
     };
@@ -178,6 +182,7 @@ pub(crate) fn handle(
 impl Runtime {
     pub(crate) async fn abyss_border_loop(&self) {
         let mut retry_after = 0;
+        let mut last_hourly_fetch = None;
         loop {
             let notified = self.abyss_border_wake.notified();
             tokio::pin!(notified);
@@ -189,14 +194,19 @@ impl Runtime {
             let needed = self.abyss_border_needed(now);
             let delay = match needed {
                 Ok((false, false)) => None,
-                Ok((false, true)) => Some(RETRY_MS),
+                Ok((false, true)) => Some(until_next_hour(now) as i64),
                 Ok((true, _)) => {
-                    let result = if now < retry_after {
+                    let slot = hourly_slot(now).filter(|hour| Some(*hour) != last_hourly_fetch);
+                    let force = slot.is_some();
+                    if force {
+                        last_hourly_fetch = slot;
+                    }
+                    let result = if now < retry_after && !force {
                         Err("AbyssBorderRetryBackoff".into())
                     } else {
                         tokio::select! {
                             _ = self.cancel.cancelled() => return,
-                            value = self.refresh_abyss_border() => value,
+                            value = self.refresh_abyss_border(force) => value,
                         }
                     };
                     if result.is_err() && now >= retry_after {
@@ -206,8 +216,8 @@ impl Runtime {
                     if let Err(error) = self.deliver_abyss_border(result.as_ref().ok(), now) {
                         eprintln!("Abyss border delivery: {error}");
                     }
-                    // 失敗や最新時間帯の結果待ちの場合は再取得を制限する。
-                    Some(RETRY_MS)
+                    // 手動リクエストと次の毎時00分のうち早い方で起床する。
+                    Some(RETRY_MS.min(until_next_hour(now) as i64))
                 }
                 Err(error) => {
                     eprintln!("Abyss border check: {error}");
@@ -241,11 +251,11 @@ impl Runtime {
         let due: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM abyss_border_subscriptions s WHERE next_hour<=?1 AND NOT EXISTS(SELECT 1 FROM bot_stops WHERE chat='*' OR chat=s.chat))",
             [now/HOUR_MS], |r| r.get(0))?;
-        Ok((pending || due, subscribed))
+        Ok((pending || (hourly_slot(now).is_some() && due), subscribed))
     }
 
-    async fn refresh_abyss_border(&self) -> Result<RegionalFeed> {
-        {
+    async fn refresh_abyss_border(&self, force: bool) -> Result<RegionalFeed> {
+        if !force {
             let db = self.database.lock().map_err(|_| "DatabaseLock")?;
             if let Some(feed) = cached(&db, crate::now_ms())? {
                 return Ok(feed);
@@ -300,7 +310,7 @@ impl Runtime {
             pending += 1;
             tx.execute("DELETE FROM abyss_border_requests WHERE event=?1", [&event])?;
         }
-        if let Some(feeds) = feed {
+        if let Some(feeds) = feed.filter(|_| hourly_slot(now).is_some()) {
             let targets = tx
                 .prepare("SELECT chat,region FROM abyss_border_subscriptions WHERE next_hour<=?1")?
                 .query_map([hour], |r| {
@@ -310,11 +320,8 @@ impl Runtime {
             for (chat, region) in targets {
                 let region = Region::parse(&region).ok_or("InvalidAbyssRegion")?;
                 let state = feeds.state(region);
-                let Some(feed) = state
-                    .snapshot
-                    .as_ref()
-                    .filter(|feed| state.active && feed.current.observed_at_ms / HOUR_MS == hour)
-                else {
+                let Some(feed) = state.snapshot.as_ref().filter(|_| state.active) else {
+                    tx.execute("UPDATE abyss_border_subscriptions SET next_hour=?3 WHERE chat=?1 AND region=?2", params![chat, region.key(), hour+1])?;
                     continue;
                 };
                 if crate::permissions::stopped(&tx, &chat)? {
@@ -366,14 +373,14 @@ mod tests {
             "contentDirectory": std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
         })).unwrap()).unwrap()
         };
-        let now = crate::now_ms();
+        let now = crate::now_ms().div_euclid(HOUR_MS) * HOUR_MS;
         let hour = now / HOUR_MS;
         let snapshot = serde_json::json!({
             "rankingId": 123,
-            "current": {"observedAtMs": now, "borders": [
+            "current": {"observedAtMs": now-60_000, "borders": [
                 {"percentile": 10, "floor": 28, "remainingCharacters": 13}
             ]},
-            "previous": {"observedAtMs": now-HOUR_MS, "borders": [
+            "previous": {"observedAtMs": now-HOUR_MS-60_000, "borders": [
                 {"percentile": 10, "floor": 26, "remainingCharacters": 10}
             ]}
         });
@@ -420,12 +427,29 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(en_due, hour);
+        assert_eq!(en_due, hour + 1);
         drop(db);
         let mut resumed = serde_json::to_value(&feed).unwrap();
         resumed["regions"]["en"] = resumed["regions"]["jp"].clone();
         let resumed: RegionalFeed = serde_json::from_value(resumed).unwrap();
-        runtime.deliver_abyss_border(Some(&resumed), now).unwrap();
+        runtime
+            .deliver_abyss_border(Some(&resumed), now + HOUR_MS + 60_000)
+            .unwrap();
+        {
+            let db = runtime.database.lock().unwrap();
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM actions WHERE event_id LIKE 'abyss-border:%'",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
+        }
+        runtime
+            .deliver_abyss_border(Some(&resumed), now + 2 * HOUR_MS)
+            .unwrap();
         let db = runtime.database.lock().unwrap();
         let count: i64 = db
             .query_row(
