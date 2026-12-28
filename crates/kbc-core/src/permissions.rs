@@ -97,6 +97,25 @@ pub fn rank(db: &Connection, scope: &str, alias: &str, member: &str) -> Result<u
     Ok(db.query_row("SELECT COALESCE(max(CASE role WHEN 'admin' THEN 2 ELSE 1 END),0) FROM bot_roles WHERE scope IN (?1,?2) AND member=?3",params![scope,alias,member],|row|row.get(0))?)
 }
 
+// LINEから照会した現在の所属・表示名だけを使い、入力本文・履歴名には依存しない。
+pub fn is_named_admin(member: &kbc_protocol::OcMember) -> bool {
+    member.member_id.starts_with('p')
+        && matches!(member.state.as_str(), "JOINED" | "2")
+        && member.name == "健康おじ"
+}
+
+pub fn rank_for_member(
+    db: &Connection,
+    scope: &str,
+    alias: &str,
+    member: &kbc_protocol::OcMember,
+) -> Result<u8> {
+    if member.square_id == scope && is_named_admin(member) {
+        return Ok(2);
+    }
+    rank(db, scope, alias, &member.member_id)
+}
+
 pub fn set_role(
     db: &Connection,
     scope: &str,
@@ -173,4 +192,45 @@ pub fn control(db: &Connection, chat: &str, stop: bool, actor: &str, now: i64) -
         "INSERT INTO bot_stops VALUES(?1,?2,?3)",
         params![chat, actor, now],
     )? > 0)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_admin_is_exact_joined_and_scoped() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)")?;
+        initialize(&mut db, None)?;
+        let mut member = kbc_protocol::OcMember {
+            member_id: "p1".into(),
+            square_id: "s1".into(),
+            name: "健康おじ".into(),
+            role: "MEMBER".into(),
+            state: "JOINED".into(),
+            revision: "1".into(),
+            created_at_ms: None,
+        };
+        assert_eq!(rank_for_member(&db, "s1", "m1", &member)?, 2);
+        assert_eq!(rank_for_member(&db, "s2", "m2", &member)?, 0);
+        for name in [
+            "健康おじ ", " 健康おじ", "健康おじ\u{3000}", "健康おじ\u{200b}",
+            "健康おじ\u{feff}", "健康おじ\t", "健康おじ\n", "健康おじ\0", "健康おじさん",
+        ] {
+            member.name = name.into();
+            assert_eq!(rank_for_member(&db, "s1", "m1", &member)?, 0);
+        }
+        member.name = "健康おじ".into();
+        member.state = "LEFT".into();
+        assert_eq!(rank_for_member(&db, "s1", "m1", &member)?, 0);
+        member.state = "2".into();
+        assert_eq!(rank_for_member(&db, "s1", "m1", &member)?, 2);
+        member.name = "別の名前".into();
+        assert_eq!(rank_for_member(&db, "s1", "m1", &member)?, 0);
+        assert!(set_role(&db, "s1", "m1", "p1", "mod", false, ("fixture", 1))?);
+        assert_eq!(rank_for_member(&db, "s1", "m1", &member)?, 1);
+        Ok(())
+    }
 }

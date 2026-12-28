@@ -854,11 +854,11 @@ pub fn target(
     if member.member_id == context.bot_member_id
         || role == 0
         || (!manual && role != 1)
-        || crate::permissions::rank(
+        || crate::permissions::rank_for_member(
             tx,
             &member.square_id,
             identity(&job.event).1,
-            &member.member_id,
+            &member,
         )? > 0
     {
         job.results.push(message!(

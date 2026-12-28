@@ -167,6 +167,25 @@ async function signal(id: string, state: string, scope = "square", targetChat = 
     displayName: "参加者🙂", state, scope, memberCreatedAtMs: at, createdAtMs: at, ...extra });
 }
 try {
+  // LINEが返した4文字の正式名だけを自動BOT管理者として扱う。イベント名は権限の根拠にしない。
+  for (const name of ["健康おじ ", " 健康おじ", "健康おじ\u3000", "健康おじ\u200b", "健康おじ\ufeff", "健康おじ\t", "健康おじ\n", "健康おじ\u0000", "健康おじさん"]) {
+    names.set(user, name);
+    await message("!bot name", user, undefined, chat, { senderName: "健康おじ" });
+    assert(texts(await drain()).includes("共通案内: BOT管理者専用"));
+  }
+  names.set(user, "健康おじ");
+  await message("!bot name", user, undefined, chat, { senderName: "別の表示名" });
+  assert(texts(await drain()).includes("使い方"));
+  await message("o.bot setting status", user);
+  assert(texts(await drain()).includes("BOT管理者"));
+  assert.equal(db.prepare("SELECT 1 FROM bot_roles WHERE member=?").get(user), undefined);
+  await message(`!bot setting status talkID:${labSquare}`, user);
+  assert(!texts(await drain()).includes("BOT管理者"));
+  names.set(user, "別の名前");
+  await message("!bot name", user);
+  assert(texts(await drain()).includes("共通案内: BOT管理者専用"));
+  names.delete(user);
+
   // 旧権限区分と即時反映。OC管理人は同じOCだけ、BOT管理者は遠隔設定可。
   for (const actor of [co, mod, user]) {
     await message(`!bot setting admin userID:${user}`, actor);
@@ -576,6 +595,11 @@ try {
   assert(texts(await drain()).includes("保護対象"));
   assert.equal(membershipCalls.length, protectedCalls);
   roles.set(user, "MEMBER");
+  names.set(user, "健康おじ");
+  await message(`!oc kick ${user} --kickout`, mod);
+  assert(texts(await drain()).includes("保護対象"));
+  assert.equal(membershipCalls.length, protectedCalls);
+  names.delete(user);
   await message(`!oc kick ${user} --kickout`, admin);
   assert(texts(await drain()).includes("実行権限"));
   assert.equal(membershipCalls.length, protectedCalls);

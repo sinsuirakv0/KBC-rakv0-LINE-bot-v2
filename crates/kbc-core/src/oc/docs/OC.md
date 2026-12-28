@@ -163,3 +163,6 @@ commands::targetのoff / del / remove / 解除は、対象MIDの保存された�
 `commands::execute`は--kickout / --kick-out / --no-banを対象指定・理由から除き、`manual-kick`として既存Jobに保存する。オプションなしは従来の`manual-ban`。同一のmembership要求・AdapterでKICK_OUTまたはBANNEDを送る。履歴・副官ログ・結果文面で両処分を区別し、自動処分・審議の保護条件に影響させない。
 
 回帰テスト（smoke:oc）に退会済み副官、管理者・副官へのLINE側FORBIDDEN、各オプション、履歴、保護対象・実行権限維持を追加。文面キー・schema・BOMと追加TypeScriptの構文は確認済み。Rust toolchainがない環境のためNative buildとsmoke:ocの実行、実LINEの処分確認は未実施。
+
+
+2026-12-28: 運用者指定の完全一致名による自動BOT管理者を共通権限判定へ追加。正式な現在プロフィールの `健康おじ` だけを対象にし、空白・不可視文字・履歴名・部分一致では権限を与えない。本人の所属確認、保存済み権限、処分保護の既存境界を維持する。詳細は [BOT権限](BOT.md)。

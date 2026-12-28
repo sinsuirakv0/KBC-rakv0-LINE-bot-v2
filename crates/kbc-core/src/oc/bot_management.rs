@@ -37,6 +37,7 @@ pub fn quick_status(
         tx,
         event,
         message!(&runtime.content.messages, "common.unavailable"),
+        None,
         now,
     )?;
     Ok(true)
@@ -46,6 +47,7 @@ fn status(
     tx: &Transaction<'_>,
     event: &CoreEvent,
     oc_role: &str,
+    verified_rank: Option<u8>,
     now: i64,
 ) -> Result<()> {
     let catalog = &runtime.content.messages;
@@ -71,12 +73,15 @@ fn status(
         uptime = duration(catalog, (now - runtime.started_at_ms).max(0) / 1000),
         role = role(
             catalog,
-            permissions::rank(
-                tx,
-                square(event).unwrap_or(""),
-                identity(event).1,
-                identity(event).3
-            )?
+            match verified_rank {
+                Some(rank) => rank,
+                None => permissions::rank(
+                    tx,
+                    square(event).unwrap_or(""),
+                    identity(event).1,
+                    identity(event).3
+                )?,
+            }
         ),
         oc_role = oc_role,
         received = last.map_or_else(
@@ -237,7 +242,9 @@ pub fn execute(runtime: &Runtime, tx: &Transaction<'_>, job: &mut Job, now: i64)
     let args = &job.input.args;
     let action = args.first().map_or("", String::as_str).to_ascii_lowercase();
     match action.as_str() {
-        "status" if args.len() == 1 => status(runtime, tx, &job.event, &context.actor.role, now),
+        "status" if args.len() == 1 => status(
+            runtime, tx, &job.event, &context.actor.role, Some(bot_rank(tx, job)?), now,
+        ),
         "start" | "stop"
             if args.len() == 1 || (args.len() == 2 && args[1].eq_ignore_ascii_case("all")) =>
         {
@@ -300,6 +307,13 @@ pub fn execute(runtime: &Runtime, tx: &Transaction<'_>, job: &mut Job, now: i64)
             let Some((scope, alias)) = scope(job, &args[2..]) else {
                 return help(runtime, tx, job, now);
             };
+            let rank = if (scope == context.square_id || scope == identity(&job.event).1)
+                && permissions::is_named_admin(&context.actor)
+            {
+                2
+            } else {
+                permissions::rank(tx, &scope, &alias, identity(&job.event).3)?
+            };
             reply(
                 tx,
                 job,
@@ -307,10 +321,7 @@ pub fn execute(runtime: &Runtime, tx: &Transaction<'_>, job: &mut Job, now: i64)
                     catalog,
                     "bot.permission_status",
                     scope = scope,
-                    role = role(
-                        catalog,
-                        permissions::rank(tx, &scope, &alias, identity(&job.event).3)?
-                    ),
+                    role = role(catalog, rank),
                     oc_role = context.actor.role
                 ),
                 now,

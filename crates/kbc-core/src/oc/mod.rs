@@ -243,7 +243,10 @@ fn square(event: &CoreEvent) -> Option<&str> {
 fn bot_rank(db: &Connection, job: &Job) -> Result<u8> {
     let (_, chat, _, actor, _) = identity(&job.event);
     let context = job.context.as_ref().ok_or("MissingOcContext")?;
-    crate::permissions::rank(db, &context.square_id, chat, actor)
+    if context.actor.member_id != actor || context.actor.square_id != context.square_id {
+        return Ok(0);
+    }
+    crate::permissions::rank_for_member(db, &context.square_id, chat, &context.actor)
 }
 fn allowed(db: &Connection, job: &Job, bot: u8, oc: u8) -> Result<bool> {
     Ok(bot_rank(db, job)? >= bot

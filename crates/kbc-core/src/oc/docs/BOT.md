@@ -73,3 +73,14 @@ permissions.jsonのSQUARE admin/mod、OC個別botStops、globalBotStopをCore起
 検証（2026-10-06）: build・TypeScript check・Clippy（workspace/all-targets/release/警告拒否）とRustテスト8件、OC・Command・文面・Persistence・SKD・受信配送・ログSmokeが通過した。OC Smokeで委任権限、遠隔操作、admin/modの降格と役割別解除、mMID登録のsMIDへの統合、解除後の再起動、status、個別/全体停止とstart allの独立性、停止中のログ継続を確認した。Rustの既存監視テストに、停止中の更新見送り・検知位置の保存・再開時の非再送と容量保持を加えた。実LINE APIへ変更・通知は送っていない。
 
 2026-10-08、bot_management::quick_statusはstatus単独を受信時に判定し、statusへ渡す。statusはstats_from_db・stop_state・rankを同じtransactionで読み、実行元へのtext_actionを登録する。通常のexecuteからも同じstatusを呼び、旧保存済みContext Jobに対応する。照会の滞留時も!pingと同じ通常配送経路へ応答を登録できる。送信API自体の障害・配送詰まりを回避できる保証ではない。オフライン検証では、未完了のContext照会を残した状態のo.bot statusと、個別停止中の!bot statusが追加LINE照会なしで応答した。
+
+
+## 2026-12-28 完全一致名の自動BOT管理者
+
+運用者指定で、LINEの `getSquareMember` が返す実行OC所属のプロフィール表示名が `健康おじ` の4文字に完全一致するJOINEDメンバーを、既存の保存済み権限とは独立にBOT管理者（rank 2）として扱う。前後の半角・全角空白、改行、不可視文字、異体字や追加文字は許可しない。trim・Unicode正規化・部分一致は行わない。Adapterの表示用DTOは改行を空白に置換し80文字で制限するが、4文字の完全一致を新たに生じさせる変換ではない。メッセージのsenderNameや観測済み履歴名から権限を与えない。
+
+`permissions::is_named_admin` / `rank_for_member` を共通判定とし、既存の `bot_rank` を使うコマンド・委任・通知管理・自動処分免除と手動kick対象保護へ接続する。name条件は認証済みの現在のOCのメンバーに限定し、既存の所属/MID照合・期限を維持する。登録済みのadmin/modは従来のSQLite判定を維持する。自動権限はDBに書き込まないので、改名・退会後の次の照会ではname条件を満たさず、既存の明示的な権限だけが残る。名前が別人に取得される場合は本人を区別できないため、運用者が該当名を保持する前提で使用する。
+
+`!bot setting status` は実行OCでの名前由来の権限も表示。別OCを明示したstatusと、追加LINE照会なしの `!bot status`、保存済み権限一覧 `!bot admin` は従来どおりSQLite登録分を表示する。追加のAPI・巡回・定期処理は不要。
+
+Rust単体テストとOC Smokeに、完全一致、空白・不可視文字・改名・未参加/別OC、メッセージ表示名偽装拒否、既存権限維持、処分保護、DBに権限を残さないことを追加。実LINEでの同名可否・本番動作は未確認。
