@@ -33,3 +33,19 @@ Core DBはアカウントOwnerMismatchを検査する。非公開repoでない�
 LINEJS 3.6.14の `tryRefreshToken` はaccess token更新イベントの後、refreshToken・expireを個別に保存する。従来の `protectAuth` はaccess token・自己鍵・sequence予約だけを変更判定していたため、続くrefreshToken・expireが遠隔に退避されない場合があった。変更判定のfingerprintにaccess / refresh / expire / 認証certも含める。予約範囲内のsequence更新や公開鍵cacheの変更のみでは遠隔書込を増やさない。SDKの更新完了後に全保存を待ち、コンテナ交換で新しいrefresh情報を復元できるようにする。SDKの個別保存の途中で突然停止した場合や既に失効した認証情報を復旧できる保証はない。実LINE障害の直接原因は未特定。
 
 変更後の実AdapterをNode.js 24のSDK・GitHub通信モックで動かし、access / refresh / expire / certを個別更新した暗号化退避からの復元と重複書込抑制を確認。既存smoke:persistenceにも回帰ケースを追加した。依存取得不可の環境だったため実SDK・Nativeを含む一式のbuild/smokeと実LINE配備は未実施。
+
+
+## 2026-12-28 データリポジトリ移行時の設定単独復旧
+
+移行直前の暗号化Core snapshotと、稼働後の現在DBを別々に扱う。旧DB全体を上書きすると受信checkpoint・Outbox・イベント・未同期ログまで巻き戻るため、起動時の `GitHubPersistence.restoreSavedSettings` は同じ非公開repoの明示的な復旧依頼 `v2/runtime/settings-recovery-request.json` がある場合にだけ実行する。依頼は `{"version":1,"source":"<40桁のコミットSHA>","scope":"roles","mode":"merge"}` 形式。sourceのsnapshotを既存鍵で復号し、現在DBとownerが一致することを確認する。復旧元は専用ブランチなどで保持する。
+
+- roles: BOT管理者・副官の `bot_roles`。
+- settings: rolesに加えOC設定・参加退出通知・イベント通知とストア/アビス監視の購読。現在のmuteは維持し、旧muteを再有効化しない。
+- all: settingsに旧mute・bot停止設定も含む。稼働中のBotを止める可能性があるため明示選択時だけ使用する。
+- merge: 同一キーの現在設定を優先し、旧DBだけにある設定を追加する。移行後に明示解除した設定は欠落と区別できないので、実行前に対象を確認する。
+- restore: 旧DBの同一キーの設定を復元する。ただし現在だけにある設定は削除しない。
+- 通知購読の新規行は復旧時刻以降を対象とする。過去の通知配信結果、受信状態、認証、ログ、継続実行中のgmtt/xorshift、審議・対話は復元しない。
+
+固定テーブル・schema・件数上限を確認して1 transactionで適用し、metadataの復旧マーカーで同一依頼を再実行しない。失敗時はrollbackし既存Botの起動を続ける。stdoutの `settingsRecovery` はtableごとの件数だけを出す。適用と定期snapshot保存を確認してから依頼ファイルと一時復旧ブランチを削除する。旧DBの平文はローカル機密ディレクトリに一時配置し、処理終了時に削除する。
+
+Node 24のSQLite fixtureで権限とOC設定の復元、現在イベントの維持、owner不一致・schema不一致時の拒否、再実行抑止を確認した。実AdapterのAES-GCMとgzipを用いたGitHub通信モックも検証した。実LINE・本番配備・実snapshotの内容は未確認。

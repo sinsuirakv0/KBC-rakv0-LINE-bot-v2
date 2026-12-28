@@ -72,6 +72,16 @@ async function main(): Promise<void> {
   const persistence = GitHubPersistence.fromEnvironment(authPath, databasePath);
   startup("restore-backup");
   const restoredFromBackup = await persistence?.restore() ?? false;
+  if (persistence) {
+    startup("restore-saved-settings");
+    try {
+      const result = await persistence.restoreSavedSettings();
+      if (result) console.log(JSON.stringify({ kind: "settingsRecovery", ...result }));
+    } catch (error) {
+      // 現在のDBはtransactionで保持する。復旧依頼の失敗で通常起動を止めない。
+      console.error(JSON.stringify({ kind: "settingsRecoveryFailure", code: errorCode(error) }));
+    }
+  }
   startup("restore-legacy-settings");
   const permissionsPath = process.env.BOT_PERMISSIONS_PATH?.trim() ? resolve(process.env.BOT_PERMISSIONS_PATH) :
     persistence ? resolve("storage/permissions.json") : undefined;

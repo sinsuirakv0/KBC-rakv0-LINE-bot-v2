@@ -18,6 +18,7 @@
     "smoke:oc": "node dist/smoke-oc.js",
     "smoke:skd": "node dist/smoke-skd.js",
     "smoke:persistence": "node dist/smoke-persistence.js",
+    "smoke:settings-recovery": "node dist/smoke-settings-recovery.js",
     "smoke:logs": "node dist/smoke-logs.js",
     "snapshot:search": "node scripts/search-snapshot.cjs",
     "verify:media": "node experiments/commands/verify-media.mjs",

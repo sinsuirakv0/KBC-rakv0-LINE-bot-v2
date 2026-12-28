@@ -1,17 +1,19 @@
 ﻿import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { createGzip, gunzipSync } from "node:zlib";
 import { setTimeout as delay } from "node:timers/promises";
 import type { NativeCore } from "../protocol/native.js";
 import { errorCode } from "./api.js";
 import { ownKeyEntries, RELOGIN_REQUEST_KEY } from "./storage.js";
+import { alreadyRecovered, parseSettingsRecovery, recoverSettings } from "./settings-recovery.js";
 
 type AuthData = Record<string, string | number | boolean | null | object>;
 const MAX_REMOTE_BYTES = 16 * 1024 * 1024;
 const AUTH_PATH = "line-auth/v2-reserved-storage.enc.json";
 const SNAPSHOT_PATH = "v2/runtime/core.sqlite.gz.enc.json";
+const SETTINGS_RECOVERY_PATH = "v2/runtime/settings-recovery-request.json";
 
 export async function writePrivateFile(path: string, data: string | Buffer): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -55,8 +57,8 @@ export class GitHubPersistence {
     return `/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
   }
 
-  async readRemote(path: string): Promise<Buffer | undefined> {
-    const response = await this.api(`${this.fileUrl(path)}?ref=${encodeURIComponent(this.branch)}`,
+  async readRemote(path: string, ref = this.branch): Promise<Buffer | undefined> {
+    const response = await this.api(`${this.fileUrl(path)}?ref=${encodeURIComponent(ref)}`,
       { headers: { Accept: "application/vnd.github.raw+json" } });
     if (response.status === 404) return undefined;
     if (!response.ok) throw new Error(`GitHubRead${response.status}`);
@@ -175,6 +177,24 @@ export class GitHubPersistence {
     if (database.subarray(0, 16).toString() !== "SQLite format 3\0") throw new Error("InvalidDatabaseBackup");
     await writePrivateFile(this.databasePath, database);
     return true;
+  }
+
+  // 移行時の明示的な一回限りの依頼。復元元の認証や受信状態は開かない。
+  async restoreSavedSettings() {
+    const raw = await this.readRemote(SETTINGS_RECOVERY_PATH);
+    if (!raw) return undefined;
+    const request = parseSettingsRecovery(raw);
+    if (alreadyRecovered(this.databasePath, request)) return { state: "already-applied", scope: request.scope };
+    const encrypted = await this.readRemote(SNAPSHOT_PATH, request.source);
+    if (!encrypted) throw new Error("MissingSettingsRecoverySnapshot");
+    const db = gunzipSync(this.decrypt(encrypted), { maxOutputLength: 68 * 1024 * 1024 });
+    if (db.subarray(0, 16).toString() !== "SQLite format 3\0") throw new Error("InvalidDatabaseBackup");
+    const directory = await mkdtemp(join(dirname(this.databasePath), ".settings-recovery-"));
+    try {
+      const previous = join(directory, "previous.sqlite");
+      await writePrivateFile(previous, db);
+      return { scope: request.scope, ...recoverSettings(this.databasePath, previous, request) };
+    } finally { await rm(directory, { recursive: true, force: true }); }
   }
 
   // v2の認証やsequenceを巻き戻さず、旧Botの暗号化退避から自己鍵候補だけを読む。
