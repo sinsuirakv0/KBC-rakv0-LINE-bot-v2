@@ -64,4 +64,4 @@ NativeのsubmitBatchAsyncから共通Worker・返信ActionまでLINE通信0件�
 
 `userrank::run` は既存の準備Worker・AssetServiceで公開中の `jp/Integrated-data/Data/rankGift.csv`、`res/GatyaitemName.csv`、`res/rankGiftMessage.tsv` の3本文を実行・選択ごとに取得する。コマンド固有のキャッシュは作らない。モデルは rankGift のランク＋報酬ID/数量ペア（末尾-1）をランク昇順に解釈し、通常IDは名前CSVの0始まり行番号、特殊IDは達成文のランクタグから解放上限を抽出する。不明IDは数値で残す。特殊報酬の増加量をアイテム個数として扱わない。既存EventDataのSession・所有者照合・期限・Outboxを再利用する。通信・Protocolの追加はない。
 
-実アセットの確認: 355報酬ランク、10〜30000、15ページ。実データの特殊報酬53行を名称・最終上限に対応付け、最大ページ本文844 UTF-16単位。Rustビルド・実LINE送信は未検証。
+実アセットの確認: 355報酬ランク、10〜30000、15ページ。実データの特殊報酬53行を名称・最終上限に対応付け、最大ページ本文844 UTF-16単位。GitHub ActionsでRustビルドとuserrankの2テストが成功。実LINE送信は未検証。
