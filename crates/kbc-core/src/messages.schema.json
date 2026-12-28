@@ -988,5 +988,12 @@
   "abyssborder.started": ["region"],
   "abyssborder.stopped": ["region"],
   "abyssborder.busy": [],
-  "abyssborder.failed": []
+  "abyssborder.failed": [],
+  "userrank.invalid_page": [],
+  "userrank.invalid_selection": [],
+  "userrank.root": ["start","end"],
+  "userrank.select_hint": [],
+  "userrank.selection_unavailable": [],
+  "userrank.title": [],
+  "userrank.usage": []
 }

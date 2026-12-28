@@ -11,6 +11,7 @@ use std::sync::Arc;
 mod gatya;
 mod item;
 mod sale;
+mod userrank;
 pub(crate) mod source;
 #[cfg(test)]
 mod tests;
@@ -142,6 +143,7 @@ impl Runtime {
                 )
                 .await
             }
+            "userrank" => userrank::run(&self.assets, messages, &request.arguments, request.owner.is_some()).await,
             "item" => item::run(&source, messages, &request.arguments, now)
                 .await
                 .map(Output::text),
@@ -175,7 +177,7 @@ impl Runtime {
         else {
             return Err("InvalidEventAction".into());
         };
-        if output.messages.is_empty() || output.messages.len() > 32 {
+        if output.messages.is_empty() || output.messages.len() > if request.command == "userrank" { 33 } else { 32 } {
             return Err("EventResponseLimit".into());
         }
         let now = now_ms();
@@ -225,18 +227,27 @@ impl Runtime {
             }
         }
         if wanted_selection && !is_prompt {
+            let hint = if request.command == "userrank" { message!(self.content.messages, "userrank.select_hint") } else { message!(self.content.messages, "event.select_hint") };
             let text = output.messages[0]
-                .strip_suffix(message!(self.content.messages, "event.select_hint"))
+                .strip_suffix(hint)
                 .unwrap_or(&output.messages[0]);
             output.messages = crate::commands::split_text(&format!(
                 "{text}\n\n{}",
                 if request.command == "push" {
                     message!(self.content.messages, "push.selection_unavailable")
+                } else if request.command == "userrank" {
+                    message!(self.content.messages, "userrank.selection_unavailable")
                 } else {
                     message!(self.content.messages, "event.selection_unavailable")
                 }
             ));
         }
+        // userrankの範囲結果だけを親＋スレッド本文へ変換する。
+        let mut thread_contents = if request.command == "userrank" && !wanted_selection && !request.arguments.is_empty() && output.messages.len() > 1 {
+            Some(output.messages.split_off(1))
+        } else {
+            None
+        };
         for (index, text) in output.messages.into_iter().enumerate() {
             let id = if index == 0 {
                 action_id.clone()
@@ -250,7 +261,7 @@ impl Runtime {
                 related_message_id: related_message_id.clone(),
                 text,
                 thread_root_id: None,
-                thread_contents: None,
+                thread_contents: thread_contents.take(),
                 mention: None,
                 emojis: None,
                 image_url: None,
@@ -291,6 +302,24 @@ pub(crate) fn select(
     let mut selection: Selection = serde_json::from_str(payload)?;
     if let Some(push) = &mut selection.push {
         return crate::push::select(tx, event, id, push, pending, messages, now);
+    }
+    if selection.kind == "userrank" {
+        if matches!(crate::commands::pagination::parse(input, 0), crate::commands::pagination::Input::Finish) {
+            tx.execute("DELETE FROM sessions WHERE id=?1", [id])?;
+            return Ok(vec![(message!(messages, "search.apply_inner_04").into(), now, None)]);
+        }
+        let Some(page) = userrank::selected(input, &selection.choices) else {
+            return Ok(vec![(message!(messages, "userrank.invalid_selection").into(), now, None)]);
+        };
+        tx.execute("DELETE FROM sessions WHERE id=?1", [id])?;
+        return Ok(vec![(String::new(), now, Some(crate::media::MediaJob {
+            catalog_revision: String::new(),
+            request: crate::media::MediaRequest::EventData(Request {
+                command: "userrank".into(),
+                arguments: vec![page],
+                owner: None,
+            }),
+        }))]);
     }
     let response = match crate::commands::pagination::parse(input, 0) {
         crate::commands::pagination::Input::Select(number)

@@ -57,3 +57,11 @@ Sessionは全体128件、同じ人・トークの候補を置き換える。保�
 NativeのsubmitBatchAsyncから共通Worker・返信ActionまでLINE通信0件で確認。準備待ちのsaleより先にpingを配送でき、sale候補のリプライ選択から詳細を生成し、!gatya・o.itemも応答を生成した。実OC送信と本番配備は今回実施していない。LINEJS最新公開版は3.4.2を再確認し、依存は維持した。
 
 2026-10-08、Sourceの公開JSON・名称取得をpush通知設定と監視でも共用する。EventData Requestの内部command=pushは参照結果ではなく通知設定用の候補を返し、Selection.pushとrevision=push-v1で既存Sessionへ接続する。1候補は結果transactionで登録、複数候補は10分・10件表示・確定前後のページ管理を使う。saleの従来選択は変更しない。[pushの関数と契約](../../push/docs/PUSH.md)。
+
+## userrank（2026-12-28）
+
+`!userrank` / `o.userrank` は報酬範囲をページ番号で提示し、同じ本人・トーク・promptに30秒以内に `p1` 等をリプライすると確定する。引数に `p1`、`100〜2000`（両端含む、〜/～/~ またはASCIIハイフン）、単独ランクを直接指定してもよい。1ページは1〜2000、2001〜4000、…の固定境界（最初/最後は実データの端に調整）。空のページは表示しない。範囲結果はskdと同じ親投稿＋スレッド配送（通常Talkは通常返信に相当）、1,500 UTF-16単位、最大32本文。LINEではコードブロックを付けない。
+
+`userrank::run` は既存の準備Worker・AssetServiceで公開中の `jp/Integrated-data/Data/rankGift.csv`、`res/GatyaitemName.csv`、`res/rankGiftMessage.tsv` の3本文を実行・選択ごとに取得する。コマンド固有のキャッシュは作らない。モデルは rankGift のランク＋報酬ID/数量ペア（末尾-1）をランク昇順に解釈し、通常IDは名前CSVの0始まり行番号、特殊IDは達成文のランクタグから解放上限を抽出する。不明IDは数値で残す。特殊報酬の増加量をアイテム個数として扱わない。既存EventDataのSession・所有者照合・期限・Outboxを再利用する。通信・Protocolの追加はない。
+
+実アセットの確認: 355報酬ランク、10〜30000、15ページ。実データの特殊報酬53行を名称・最終上限に対応付け、最大ページ本文844 UTF-16単位。GitHub ActionsでRustビルドとuserrankの2テストが成功。実LINE送信は未検証。
