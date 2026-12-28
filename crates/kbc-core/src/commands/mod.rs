@@ -83,6 +83,7 @@ pub fn prepare(
             | "gatya"
             | "sale"
             | "item"
+            | "userrank"
             | "pushsetting"
             | "push"
             | "bot"
@@ -151,7 +152,7 @@ pub fn prepare(
     if name == "id" {
         return CommandPlan::Ignore;
     }
-    if matches!(name, "gatya" | "sale" | "item") {
+    if matches!(name, "gatya" | "sale" | "item" | "userrank") {
         if args
             .first()
             .is_some_and(|arg| arg.eq_ignore_ascii_case("help"))

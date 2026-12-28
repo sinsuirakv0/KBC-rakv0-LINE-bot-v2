@@ -32,6 +32,7 @@ impl ContentCatalog {
                     | "gatya"
                     | "sale"
                     | "item"
+                    | "userrank"
                     | "skd"
                     | "bot"
                     | "oc"
@@ -63,6 +64,7 @@ impl ContentCatalog {
             "gatya",
             "sale",
             "item",
+            "userrank",
             "bot",
             "oc",
             "oc-admin",

@@ -1,5 +1,16 @@
 {
+  "abyssborder.busy": [],
+  "abyssborder.capacity": [],
+  "abyssborder.failed": [],
+  "abyssborder.started": [
+    "region"
+  ],
+  "abyssborder.stopped": [
+    "region"
+  ],
+  "abyssborder.unconfigured": [],
   "bot.admin": [],
+  "bot.build_dirty": [],
   "bot.capacity": [],
   "bot.control_denied": [],
   "bot.control_result": [
@@ -8,8 +19,39 @@
     "changed",
     "all"
   ],
+  "bot.cpu_allocation": [
+    "percent",
+    "cores"
+  ],
+  "bot.cpu_usage": [
+    "percent",
+    "allocation"
+  ],
+  "bot.duration": [
+    "hours",
+    "minutes",
+    "seconds"
+  ],
+  "bot.elapsed": [
+    "duration"
+  ],
+  "bot.execute_01": [],
   "bot.member": [],
+  "bot.memory_limit": [
+    "limit",
+    "percent"
+  ],
   "bot.mod": [],
+  "bot.mutation_01": [
+    "arg0",
+    "arg1"
+  ],
+  "bot.mutation_02": [
+    "arg0"
+  ],
+  "bot.mutation_03": [
+    "arg0"
+  ],
   "bot.none": [],
   "bot.off": [],
   "bot.on": [],
@@ -18,6 +60,10 @@
     "role",
     "oc_role"
   ],
+  "bot.receiver_receiving": [],
+  "bot.receiver_reconnecting": [],
+  "bot.receiver_starting": [],
+  "bot.receiver_syncing": [],
   "bot.register": [],
   "bot.remove": [],
   "bot.role_entry": [
@@ -40,6 +86,30 @@
   ],
   "bot.roles_denied": [],
   "bot.running": [],
+  "bot.runtime_status": [
+    "branch",
+    "commit",
+    "dirty",
+    "receiver",
+    "chats",
+    "cpu_scope",
+    "cpu",
+    "window",
+    "memory_scope",
+    "memory",
+    "memory_limit",
+    "rss",
+    "age",
+    "api_waiting",
+    "api_capacity",
+    "api_active",
+    "api_concurrency",
+    "cooldown",
+    "rate_limits"
+  ],
+  "bot.runtime_unavailable": [],
+  "bot.scope_container": [],
+  "bot.scope_process": [],
   "bot.start": [],
   "bot.status": [
     "state",
@@ -67,35 +137,15 @@
   ],
   "bot.stop": [],
   "bot.stopped": [],
-  "bot.target_required": [],
-  "bot.unchanged": [],
-  "test.mention_label_usage": [],
-  "test.mention_label_shared": [],
-  "test.mention_label_separate": [],
-  "test.mention_label_preview": [
-    "chat",
-    "label",
-    "mode",
-    "count"
-  ],
-  "test.mention_label_result": [],
-  "search.data_unavailable": [],
-  "search.data_changed": [],
-  "bot.execute_01": [],
-  "bot.mutation_01": [
-    "arg0",
-    "arg1"
-  ],
-  "bot.mutation_02": [
-    "arg0"
-  ],
-  "bot.mutation_03": [
-    "arg0"
-  ],
   "bot.target_01": [],
   "bot.target_02": [],
   "bot.target_03": [
     "arg0"
+  ],
+  "bot.target_required": [],
+  "bot.unchanged": [],
+  "commands.api_detail": [
+    "code"
   ],
   "commands.case_reply_01": [],
   "commands.case_reply_02": [],
@@ -104,6 +154,11 @@
   "commands.case_reply_05": [],
   "commands.chat_page_01": [],
   "commands.chat_page_02": [],
+  "commands.chat_page_count": [
+    "page",
+    "pages"
+  ],
+  "commands.chat_page_expired": [],
   "commands.chats_01": [],
   "commands.execute_01": [],
   "commands.execute_02": [
@@ -146,6 +201,8 @@
   "commands.execute_21": [],
   "commands.execute_22": [],
   "commands.execute_23": [],
+  "commands.media_usage": [],
+  "commands.modroom_usage": [],
   "commands.mutation_01": [],
   "commands.mutation_02": [
     "elapsed",
@@ -164,6 +221,12 @@
   "commands.mutation_05": [
     "label",
     "arg0"
+  ],
+  "commands.mutation_result": [
+    "status",
+    "name",
+    "target",
+    "detail"
   ],
   "commands.next_target_01": [
     "arg0",
@@ -253,8 +316,11 @@
     "arg0",
     "arg1"
   ],
+  "commands.watch_usage": [],
+  "common.accepted": [],
   "common.bot_admin_only": [],
   "common.details": [],
+  "common.failed": [],
   "common.file": [],
   "common.member": [],
   "common.none": [],
@@ -262,9 +328,103 @@
   "common.not_specified": [],
   "common.registered": [],
   "common.removed": [],
+  "common.result_unknown": [],
+  "common.success": [],
   "common.unavailable": [],
   "common.unknown": [],
   "common.unlimited": [],
+  "event.active": [],
+  "event.all_day": [],
+  "event.daily": [],
+  "event.failed": [],
+  "event.gacha_id_not_found": [
+    "id"
+  ],
+  "event.gatya_message": [
+    "message"
+  ],
+  "event.gatya_period": [
+    "arg0",
+    "arg1",
+    "arg2",
+    "arg3"
+  ],
+  "event.gatya_schedule": [
+    "arg0"
+  ],
+  "event.gift_amount": [
+    "arg0"
+  ],
+  "event.gift_details": [],
+  "event.invalid_selection": [],
+  "event.item_event_id": [
+    "id"
+  ],
+  "event.item_not_found": [
+    "id"
+  ],
+  "event.item_schedule": [
+    "arg0"
+  ],
+  "event.item_usage": [],
+  "event.monthly": [
+    "days"
+  ],
+  "event.no_gatya": [],
+  "event.no_item": [],
+  "event.no_sale": [],
+  "event.once_only": [],
+  "event.rate_legend_rare": [],
+  "event.rate_normal": [],
+  "event.rate_rare": [],
+  "event.rate_super_rare": [],
+  "event.rate_uber_rare": [],
+  "event.rates": [
+    "rates"
+  ],
+  "event.raw_missing": [
+    "arg0"
+  ],
+  "event.sale_id_not_found": [
+    "id"
+  ],
+  "event.sale_not_found": [
+    "query"
+  ],
+  "event.sale_results": [
+    "query",
+    "count",
+    "lines"
+  ],
+  "event.sale_schedule": [
+    "arg0"
+  ],
+  "event.select_hint": [],
+  "event.selection_unavailable": [],
+  "event.separator": [],
+  "event.series_id_not_found": [
+    "id"
+  ],
+  "event.series_not_found": [
+    "query"
+  ],
+  "event.target_stages": [
+    "arg0"
+  ],
+  "event.time_block": [
+    "arg0"
+  ],
+  "event.unlimited_time": [],
+  "event.weekly": [
+    "days"
+  ],
+  "gmtt.capacity": [],
+  "gmtt.inactive": [],
+  "gmtt.roster_failed": [],
+  "gmtt.started": [
+    "seconds"
+  ],
+  "gmtt.stopped": [],
   "id.choice": [
     "number",
     "name",
@@ -357,6 +517,9 @@
     "arg1",
     "arg2"
   ],
+  "id.square": [
+    "square"
+  ],
   "media.enqueue_responses_01": [],
   "media.finish_media_01": [],
   "media.finish_media_02": [],
@@ -369,9 +532,12 @@
     "url"
   ],
   "mod.complete_01": [
-    "target", "code"
+    "target",
+    "code"
   ],
-  "mod.complete_02": ["code"],
+  "mod.complete_02": [
+    "code"
+  ],
   "mod.complete_03": [],
   "mod.complete_04": [],
   "mod.complete_05": [],
@@ -399,6 +565,11 @@
   "moderation.confirm_left_03": [
     "reason"
   ],
+  "moderation.confirm_left_unknown": [
+    "arg0",
+    "arg1",
+    "reason"
+  ],
   "moderation.execute_01": [],
   "moderation.execute_02": [],
   "moderation.execute_03": [],
@@ -407,10 +578,35 @@
   "moderation.execute_06": [],
   "moderation.execute_07": [],
   "moderation.member_event_01": [],
+  "moderation.member_name_unknown": [
+    "member",
+    "status"
+  ],
   "moderation.mute_01": [
     "mention",
     "arg1"
   ],
+  "moderation.notification_id": [
+    "id",
+    "text"
+  ],
+  "moderation.notification_mention": [
+    "mention",
+    "text"
+  ],
+  "navigation.finish": [],
+  "navigation.invalid_page": [
+    "pages"
+  ],
+  "navigation.jump": [
+    "moves"
+  ],
+  "navigation.next": [],
+  "navigation.previous": [],
+  "niseclub.link": [
+    "url"
+  ],
+  "niseclub.unavailable": [],
   "policy.duration_01": [
     "arg0",
     "arg1"
@@ -426,6 +622,113 @@
   "policy.duration_04": [
     "seconds"
   ],
+  "purge.cancelled": [],
+  "purge.chat_limit": [],
+  "purge.failed": [],
+  "purge.finished": [],
+  "purge.limit": [],
+  "purge.no_authority": [],
+  "purge.result": [
+    "square",
+    "rooms",
+    "completed",
+    "scanned",
+    "deleted",
+    "pending",
+    "remaining",
+    "code",
+    "reason",
+    "joined",
+    "history"
+  ],
+  "purge.stalled": [],
+  "purge.started": [
+    "text"
+  ],
+  "purge.stop_requested": [],
+  "purge.stop_usage": [],
+  "purge.unknown": [],
+  "purge.usage": [],
+  "push.all_event": [],
+  "push.all_gacha": [],
+  "push.before": [
+    "id",
+    "name",
+    "minutes",
+    "date"
+  ],
+  "push.capacity": [],
+  "push.choices": [
+    "page",
+    "pages",
+    "lines",
+    "navigation"
+  ],
+  "push.configured": [
+    "target",
+    "state",
+    "advance"
+  ],
+  "push.content_limit": [],
+  "push.daily": [],
+  "push.daily_root": [
+    "date"
+  ],
+  "push.ending": [
+    "id",
+    "name",
+    "end"
+  ],
+  "push.event_gacha_kind": [],
+  "push.event_hint": [],
+  "push.event_kind": [],
+  "push.gacha_kind": [],
+  "push.invalid_advance": [],
+  "push.invalid_event": [],
+  "push.invalid_time": [],
+  "push.no_schedule": [],
+  "push.normal_kind": [],
+  "push.not_found": [
+    "query"
+  ],
+  "push.past": [],
+  "push.rare_kind": [],
+  "push.reminder_count": [
+    "count"
+  ],
+  "push.reminder_default": [],
+  "push.reminder_label": [
+    "name"
+  ],
+  "push.reminder_saved": [
+    "date"
+  ],
+  "push.removed": [],
+  "push.selection_unavailable": [],
+  "push.started": [
+    "id",
+    "name",
+    "date",
+    "end"
+  ],
+  "push.status_entry": [
+    "kind",
+    "id",
+    "advance"
+  ],
+  "push.status_hint": [],
+  "push.status_page": [
+    "page",
+    "pages"
+  ],
+  "push.too_far": [],
+  "push.too_many": [],
+  "remote.denied": [],
+  "remote.id_usage": [],
+  "remote.invalid_chat": [],
+  "remote.lookup_failed": [
+    "code"
+  ],
   "search.apply_inner_01": [],
   "search.apply_inner_02": [
     "arg0"
@@ -434,6 +737,17 @@
   "search.apply_inner_04": [],
   "search.apply_inner_05": [],
   "search.apply_inner_07": [],
+  "search.data_changed": [],
+  "search.data_unavailable": [],
+  "search.detail": [
+    "label",
+    "url"
+  ],
+  "search.entry": [
+    "id",
+    "name",
+    "annotation"
+  ],
   "search.entry_label_01": [
     "n"
   ],
@@ -493,11 +807,69 @@
   ],
   "search.prepare_05": [],
   "search.prepare_06": [],
+  "search.row": [
+    "number",
+    "name"
+  ],
   "search.selected_01": [],
   "search.selected_02": [],
   "search.selected_03": [],
   "search.selected_04": [],
   "search.selected_05": [],
+  "skd.change_end": [
+    "before",
+    "after"
+  ],
+  "skd.change_max_version": [
+    "before",
+    "after"
+  ],
+  "skd.change_min_version": [
+    "before",
+    "after"
+  ],
+  "skd.change_start": [
+    "before",
+    "after"
+  ],
+  "skd.changes": [],
+  "skd.event_tag": [],
+  "skd.failed": [],
+  "skd.guaranteed": [],
+  "skd.header": [
+    "detected",
+    "types"
+  ],
+  "skd.initial": [
+    "types"
+  ],
+  "skd.normal_tag": [],
+  "skd.omitted": [
+    "count"
+  ],
+  "skd.permanent": [],
+  "skd.permanent_suffix": [],
+  "skd.related": [
+    "url"
+  ],
+  "skd.root": [],
+  "skd.shard": [],
+  "skd.step_up": [],
+  "skd.ticket": [],
+  "skd.ticket_shard": [],
+  "skd.unknown": [],
+  "talk.id_chat": [
+    "mid"
+  ],
+  "talk.id_help": [],
+  "talk.id_reply": [
+    "target"
+  ],
+  "talk.id_user": [
+    "mid"
+  ],
+  "talk.oc_only": [],
+  "talk.skd_root": [],
   "test.allow_01": [],
   "test.allow_02": [
     "arg0",
@@ -555,6 +927,16 @@
   "test.inspected_15": [
     "arg0"
   ],
+  "test.mention_label_preview": [
+    "chat",
+    "label",
+    "mode",
+    "count"
+  ],
+  "test.mention_label_result": [],
+  "test.mention_label_separate": [],
+  "test.mention_label_shared": [],
+  "test.mention_label_usage": [],
   "test.mutated_01": [
     "arg0",
     "arg1"
@@ -594,91 +976,18 @@
     "sticker_id",
     "version"
   ],
+  "test.sticker_alt": [],
   "test_reply.execute_01": [],
   "test_reply.execute_02": [],
   "test_reply.execute_03": [],
   "test_reply.execute_04": [],
   "test_reply.execute_05": [],
-  "common.success": [],
-  "common.failed": [],
-  "common.result_unknown": [],
-  "common.accepted": [],
-  "moderation.notification_id": [
-    "id",
-    "text"
-  ],
-  "moderation.notification_mention": [
-    "mention",
-    "text"
-  ],
-  "test.sticker_alt": [],
-  "id.square": [
-    "square"
-  ],
-  "commands.modroom_usage": [],
-  "commands.media_usage": [],
-  "commands.watch_usage": [],
-  "search.entry": [
-    "id",
-    "name",
-    "annotation"
-  ],
-  "search.detail": [
-    "label",
-    "url"
-  ],
-  "search.row": [
-    "number",
-    "name"
-  ],
-  "commands.mutation_result": [
-    "status",
-    "name",
-    "target",
-    "detail"
-  ],
-  "moderation.member_name_unknown": [
-    "member",
-    "status"
-  ],
-  "navigation.next": [],
-  "navigation.previous": [],
-  "navigation.jump": [
-    "moves"
-  ],
-  "navigation.finish": [],
-  "navigation.invalid_page": [
-    "pages"
-  ],
-  "commands.chat_page_count": [
-    "page",
-    "pages"
-  ],
-  "commands.chat_page_expired": [],
-  "talk.id_chat": ["mid"],
-  "talk.id_help": [],
-  "talk.id_reply": ["target"],
-  "talk.id_user": ["mid"],
-  "talk.oc_only": [],
-  "talk.skd_root": [],
-  "update.on": [],
-  "update.off": [],
-  "update.permission": [],
   "update.capacity": [],
   "update.configured": [
     "platform",
     "state"
   ],
-  "update.unobserved": [],
   "update.no_error": [],
-  "update.status": [
-    "platform",
-    "state",
-    "version",
-    "checked",
-    "pending",
-    "error"
-  ],
   "update.notification": [
     "platform",
     "version",
@@ -687,306 +996,33 @@
     "store",
     "store_url"
   ],
-  "skd.root": [],
-  "skd.header": [
-    "detected",
-    "types"
-  ],
-  "skd.initial": [
-    "types"
-  ],
-  "skd.failed": [],
-  "skd.unknown": [],
-  "skd.guaranteed": [],
-  "skd.step_up": [],
-  "skd.ticket_shard": [],
-  "skd.shard": [],
-  "skd.ticket": [],
-  "skd.event_tag": [],
-  "skd.normal_tag": [],
-  "skd.related": [
-    "url"
-  ],
-  "skd.permanent_suffix": [],
-  "skd.permanent": [],
-  "skd.omitted": [
-    "count"
-  ],
-  "skd.changes": [],
-  "skd.change_start": [
-    "before",
-    "after"
-  ],
-  "skd.change_end": [
-    "before",
-    "after"
-  ],
-  "skd.change_min_version": [
-    "before",
-    "after"
-  ],
-  "skd.change_max_version": [
-    "before",
-    "after"
-  ],
-  "event.failed": [],
-  "event.no_gatya": [],
-  "event.no_sale": [],
-  "event.no_item": [],
-  "event.item_usage": [],
-  "event.sale_not_found": [
-    "query"
-  ],
-  "event.sale_results": [
-    "query",
-    "count",
-    "lines"
-  ],
-  "event.select_hint": [],
-  "event.invalid_selection": [],
-  "event.selection_unavailable": [],
-  "event.weekly": [
-    "days"
-  ],
-  "event.monthly": [
-    "days"
-  ],
-  "event.daily": [],
-  "event.all_day": [],
-  "event.raw_missing": [
-    "arg0"
-  ],
-  "event.series_not_found": [
-    "query"
-  ],
-  "event.gatya_schedule": [
-    "arg0"
-  ],
-  "event.active": [],
-  "event.gatya_message": [
-    "message"
-  ],
-  "event.rates": [
-    "rates"
-  ],
-  "event.gatya_period": [
-    "arg0",
-    "arg1",
-    "arg2",
-    "arg3"
-  ],
-  "event.rate_normal": [],
-  "event.rate_rare": [],
-  "event.rate_super_rare": [],
-  "event.rate_uber_rare": [],
-  "event.rate_legend_rare": [],
-  "event.series_id_not_found": [
-    "id"
-  ],
-  "event.gacha_id_not_found": [
-    "id"
-  ],
-  "event.sale_id_not_found": [
-    "id"
-  ],
-  "event.time_block": [
-    "arg0"
-  ],
-  "event.target_stages": [
-    "arg0"
-  ],
-  "event.separator": [],
-  "event.unlimited_time": [],
-  "event.sale_schedule": [
-    "arg0"
-  ],
-  "event.item_event_id": [
-    "id"
-  ],
-  "event.gift_amount": [
-    "arg0"
-  ],
-  "event.once_only": [],
-  "event.gift_details": [],
-  "event.item_schedule": [
-    "arg0"
-  ],
-  "event.item_not_found": [
-    "id"
-  ],
-  "push.invalid_time": [],
-  "push.past": [],
-  "push.too_far": [],
-  "push.invalid_advance": [],
-  "push.invalid_event": [],
-  "push.capacity": [],
-  "push.content_limit": [],
-  "push.reminder_label": [
-    "name"
-  ],
-  "push.reminder_default": [],
-  "push.reminder_saved": [
-    "date"
-  ],
-  "push.reminder_count": [
-    "count"
-  ],
-  "push.status_entry": [
-    "kind",
-    "id",
-    "advance"
-  ],
-  "push.configured": [
-    "target",
+  "update.off": [],
+  "update.on": [],
+  "update.permission": [],
+  "update.status": [
+    "platform",
     "state",
-    "advance"
-  ],
-  "push.removed": [],
-  "push.event_hint": [],
-  "push.all_event": [],
-  "push.all_gacha": [],
-  "push.daily": [],
-  "push.not_found": [
-    "query"
-  ],
-  "push.too_many": [],
-  "push.choices": [
-    "page",
-    "pages",
-    "lines",
-    "navigation"
-  ],
-  "push.started": [
-    "id",
-    "name",
-    "date",
-    "end"
-  ],
-  "push.ending": [
-    "id",
-    "name",
-    "end"
-  ],
-  "push.before": [
-    "id",
-    "name",
-    "minutes",
-    "date"
-  ],
-  "push.daily_root": [
-    "date"
-  ],
-  "push.no_schedule": [],
-  "push.status_page": [
-    "page",
-    "pages"
-  ],
-  "push.status_hint": [],
-  "push.event_kind": [],
-  "push.gacha_kind": [],
-  "push.rare_kind": [],
-  "push.event_gacha_kind": [],
-  "push.normal_kind": [],
-  "push.selection_unavailable": [],
-  "remote.invalid_chat": [],
-  "remote.id_usage": [],
-  "remote.denied": [],
-  "remote.lookup_failed": [
-    "code"
-  ],
-  "purge.usage": [],
-  "purge.no_authority": [],
-  "purge.limit": [],
-  "purge.unknown": [],
-  "purge.failed": [],
-  "purge.stalled": [],
-  "purge.finished": [],
-  "purge.result": [
-    "square",
-    "rooms",
-    "completed",
-    "scanned",
-    "deleted",
+    "version",
+    "checked",
     "pending",
-    "remaining",
-    "code",
-    "reason",
-    "joined",
-    "history"
+    "error"
   ],
-  "purge.chat_limit": [],
-  "purge.started": [
-    "text"
+  "update.unobserved": [],
+  "userrank.invalid_page": [],
+  "userrank.invalid_selection": [],
+  "userrank.root": [
+    "start",
+    "end"
   ],
-  "purge.stop_usage": [],
-  "purge.stop_requested": [],
-  "purge.cancelled": [],
-  "bot.build_dirty": [],
-  "bot.cpu_allocation": [
-    "percent",
-    "cores"
-  ],
-  "bot.cpu_usage": [
-    "percent",
-    "allocation"
-  ],
-  "bot.duration": [
-    "hours",
-    "minutes",
+  "userrank.select_hint": [],
+  "userrank.selection_unavailable": [],
+  "userrank.title": [],
+  "userrank.usage": [],
+  "xorshift.capacity": [],
+  "xorshift.inactive": [],
+  "xorshift.started": [
+    "seed",
     "seconds"
   ],
-  "bot.elapsed": [
-    "duration"
-  ],
-  "bot.memory_limit": [
-    "limit",
-    "percent"
-  ],
-  "bot.receiver_receiving": [],
-  "bot.receiver_reconnecting": [],
-  "bot.receiver_starting": [],
-  "bot.receiver_syncing": [],
-  "bot.runtime_status": [
-    "branch",
-    "commit",
-    "dirty",
-    "receiver",
-    "chats",
-    "cpu_scope",
-    "cpu",
-    "window",
-    "memory_scope",
-    "memory",
-    "memory_limit",
-    "rss",
-    "age",
-    "api_waiting",
-    "api_capacity",
-    "api_active",
-    "api_concurrency",
-    "cooldown",
-    "rate_limits"
-  ],
-  "bot.runtime_unavailable": [],
-  "bot.scope_container": [],
-  "bot.scope_process": [],
-  "moderation.confirm_left_unknown": ["arg0", "arg1", "reason"],
-  "commands.api_detail": ["code"],
-  "niseclub.link": ["url"],
-  "niseclub.unavailable": [],
-  "gmtt.started": ["seconds"],
-  "gmtt.stopped": [],
-  "gmtt.inactive": [],
-  "gmtt.capacity": [],
-  "gmtt.roster_failed": [],
-  "xorshift.started": ["seed", "seconds"],
-  "xorshift.stopped": [],
-  "xorshift.inactive": [],
-  "xorshift.capacity": [],
-  "abyssborder.unconfigured": [],
-  "abyssborder.capacity": [],
-  "abyssborder.started": ["region"],
-  "abyssborder.stopped": ["region"],
-  "abyssborder.busy": [],
-  "abyssborder.failed": []
+  "xorshift.stopped": []
 }
