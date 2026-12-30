@@ -24,30 +24,42 @@ function assertQuota(q){
   if(!count)throw Error('無料チャット枠を確認できないため停止');
 }
 export class LabChat{
-  turns=[];memory='';archive=[];lastRefs=[];spend=0;calls=0;compressionCount=0;
+  turns=[];memory='';archive=[];lastRefs=[];spend=0;calls=0;compressionCount=0;failureStage='setup';
   constructor(client,kbc,workspace,expectedLogin='sinsuirakv0'){Object.assign(this,{client,kbc,workspace,expectedLogin});}
   async preflight(){
+    this.failureStage='runtime-start';
     await this.client.start();
+    this.failureStage='auth-status';
     const auth=await this.client.getAuthStatus();
+    this.failureStage='account-session';
     const s=await this.client.createSession({workingDirectory:this.workspace,availableTools:[],onPermissionRequest:async()=>({kind:'reject'}),systemMessage:{mode:'replace',content:'Account metadata only.'}});
     let status,active;
+    this.failureStage='account-metadata';
     try{status=(await s.rpc.accounts.get({query:{kind:'status'}})).status;active=await s.rpc.accounts.get({query:{kind:'activeAccount'}});}
     finally{await s.disconnect();}
     const user=active.authInfo?.copilotUser,login=user?.login??status?.activeLogin??active.authInfo?.login??auth.login;
-    if((!auth.isAuthenticated&&!status?.isAuthenticated)||login?.toLowerCase()!==this.expectedLogin.toLowerCase()||user?.access_type_sku!=='free_limited_copilot')throw Error('本人のCopilot Free認証を確認できないため停止');
+    this.failureStage='account-identity';
+    if((!auth.isAuthenticated&&!status?.isAuthenticated)||login?.toLowerCase()!==this.expectedLogin.toLowerCase())throw Error('本人のCopilot認証を確認できないため停止');
+    this.failureStage='account-plan';
+    if(user?.access_type_sku!=='free_limited_copilot')throw Error('Copilot Freeを確認できないため停止');
     return this.quota();
   }
-  async quota(){const q=(await this.client.rpc.account.getQuota({})).quotaSnapshots??{};assertQuota(q);return q;}
+  async quota(){this.failureStage='quota-request';const q=(await this.client.rpc.account.getQuota({})).quotaSnapshots??{};this.failureStage='quota-safety';assertQuota(q);return q;}
   async infer(prompt,system,tools=[]){
+    this.failureStage='usage-limit';
     if(this.calls>=50||this.spend>=1)throw Error('実験1回の安全上限（50推論 or 実測1 Credit）に到達');
     await this.quota();
+    this.failureStage='inference-session';
     const s=await this.client.createSession({workingDirectory:this.workspace,tools,availableTools:tools.length?new ToolSet().addCustom('kbc_unit').addCustom('kbc_enemy').addCustom('kbc_stage'):[],enableConfigDiscovery:false,systemMessage:{mode:'replace',content:system},sessionLimits:{maxAiCredits:30},onPermissionRequest:async()=>({kind:'reject'}),streaming:false});
     try{
       this.calls++;
+      this.failureStage='model-response';
       const now=Date.now(),reply=await s.sendAndWait({prompt},40000);
+      this.failureStage='usage-metrics';
       const info=modelInfo(await s.rpc.usage.getMetrics());
       if(info.credits==null)throw Error('消費Creditsの測定値が未確定のため停止');
       this.spend+=info.credits;
+      this.failureStage='model-response';
       if(!reply?.data?.content)throw Error('AIから応答なし');
       return {reply:redact(reply.data.content),...info,elapsedMs:Date.now()-now};
     }finally{await s.disconnect();}

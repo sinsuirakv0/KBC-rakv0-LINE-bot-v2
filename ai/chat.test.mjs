@@ -22,3 +22,18 @@ test('SDK の requests.count を合計し、Credits は nanoAIU から換算',()
  const r=modelInfo({currentModel:'fixture',aiCreditsStatus:'complete',totalNanoAiu:91237000,modelMetrics:{a:{requests:{count:2,cost:0},usage:{}},b:{requests:{count:1,cost:0},usage:{}}}});
  assert.equal(r.apiRequests,3);assert.equal(r.credits,0.091237);
 });
+
+const freeQuota={chat:{hasQuota:true,isUnlimitedEntitlement:false,remainingPercentage:99.9,entitlementRequests:200,overageAllowedWithExhaustedQuota:false,usageAllowedWithExhaustedQuota:false}};
+function metadataClient({failAt='',login='sinsuirakv0',sku='free_limited_copilot',quotas=freeQuota}={}){
+  const fail=stage=>{if(failAt===stage)throw Error('fixture internal details');};
+  return {start:async()=>fail('runtime-start'),getAuthStatus:async()=>{fail('auth-status');return {isAuthenticated:true,login};},createSession:async()=>{fail('account-session');return {rpc:{accounts:{get:async({query})=>{fail('account-metadata');return query.kind==='status'?{status:{isAuthenticated:true,activeLogin:login}}:{authInfo:{copilotUser:{login,access_type_sku:sku}}};}}},disconnect:async()=>{}};},rpc:{account:{getQuota:async()=>{fail('quota-request');return {quotaSnapshots:quotas};}}}};
+}
+test('Copilot事前検査の処理段階を識別し、無料枠を確認できなければ停止',async()=>{
+  for(const stage of ['runtime-start','auth-status','account-session','account-metadata','quota-request']){
+    const c=new LabChat(metadataClient({failAt:stage}),null,'/tmp');await assert.rejects(c.preflight());assert.equal(c.failureStage,stage);
+  }
+  for(const [options,stage] of [[{login:'another-account'},'account-identity'],[{sku:'paid'},'account-plan'],[{quotas:{}},'quota-safety'],[{quotas:{chat:{...freeQuota.chat,overageAllowedWithExhaustedQuota:true}}},'quota-safety']]){
+    const c=new LabChat(metadataClient(options),null,'/tmp');await assert.rejects(c.preflight());assert.equal(c.failureStage,stage);
+  }
+  assert.deepEqual(await new LabChat(metadataClient(),null,'/tmp').preflight(),freeQuota);
+});

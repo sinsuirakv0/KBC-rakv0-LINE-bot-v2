@@ -49,7 +49,10 @@ export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient
       if(Number.isFinite(max)&&max>0&&current>max*0.55)return reply('現在はBotのメモリ負荷が高いため、AIを起動できません。',input.memory??null);
       workspace=await mkdtemp(join(tmpdir(),'kbc-ai-'));
       await writeFile(join(workspace,'settings.json'),JSON.stringify({remoteExport:false,enableMemory:false}),{mode:0o600});
-      const env={PATH:process.env.PATH,HOME:workspace,LANG:process.env.LANG??'C.UTF-8',TMPDIR:workspace,NODE_EXTRA_CA_CERTS:process.env.NODE_EXTRA_CA_CERTS,SSL_CERT_FILE:process.env.SSL_CERT_FILE};
+      // CopilotのネイティブHTTPランタイムはOSのCAを利用する。Node.jsの内蔵CAだけでは足りない。
+      // 信頼ストアはDockerで検証済みのDebian CAを使い、Copilot子プロセスにだけ適用する。
+      const ca=process.env.SSL_CERT_FILE??'/etc/ssl/certs/ca-certificates.crt';
+      const env={PATH:process.env.PATH,HOME:workspace,LANG:process.env.LANG??'C.UTF-8',TMPDIR:workspace,NODE_EXTRA_CA_CERTS:process.env.NODE_EXTRA_CA_CERTS??ca,SSL_CERT_FILE:ca,REQUESTS_CA_BUNDLE:ca,CURL_CA_BUNDLE:ca};
       client=createClient({mode:'empty',baseDirectory:workspace,workingDirectory:workspace,gitHubToken:account.token,useLoggedInUser:false,env,logLevel:'error'});
       activeClient=client;
       chat=new LabChat(client,kbc??new Kbc(),workspace,login);
@@ -65,7 +68,8 @@ export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient
       return reply(result.reply,saveMemory(chat));
     }catch{
       if(chat&&!counted){usage.calls=chat.calls;usage.credits=chat.spend;usage.measured=false;}
-      log({kind:'ai_failure',code:'CopilotUnavailable'});
+      // 例外本文、URL、トークンなどは記録せず、固定の処理段階だけを残す。
+      log({kind:'ai_failure',code:'CopilotUnavailable',stage:chat?.failureStage??'setup'});
       return reply('AIの認証・無料枠・通信を確認できなかったため停止しました。',input.memory??null);
     }finally{
       try{await client?.stop();}catch{}

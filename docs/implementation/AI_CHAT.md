@@ -28,3 +28,5 @@ Rustの `ai_memory` はトークMID×送信者MIDを主キーとする。現在�
 512MBコンテナ上の実RSS・Copilot本人認証・実OC返信・他のprepareMediaと競合する場合の応答遅延は未検証。mainへコードを反映しても既定では無効。実際の有効化は秘密設定・本人認証・稼働監視を行った後に選択する。AIの推論待ち中は共通準備Workerの他の重いタスクが遅れることがあるが、受信と通常の配送Workerは別。実測前に常時有効化しない。
 
 2026-12-31: [検証Actions](https://github.com/sinsuirakv0/KBC-rakv0-LINE-bot-v2/actions/runs/52805563069) でAIの15テスト、RustのAIテスト、全体build、smoke / smoke:commands / smoke:ocが成功。KBCキャッシュを推論単位へ変更した後もAI15テスト成功。認証なしのSDK起動では別環境で追加RSS約53MiB（実推論時の値ではない）。
+
+2026-12-31: Northflankの実コンテナでPATのGitHub `/user` はHTTP 200・本人一致だが、Copilot SDKのアカウントセッションとQuotaがTLS通信に失敗した。OSのCAパッケージが未導入と判明。Node.js標準の信頼済みルートCAを一時指定すると、本人・Free SKU・チャット残量99.9%・超過利用不可を確認できた（推論なし）。本番DockerにDebian `ca-certificates` を追加し、Copilotの子プロセスだけにCAバンドルを明示。CAの無効化はしない。`ai_failure` には秘密情報を含まない固定の失敗段階を追加した。
