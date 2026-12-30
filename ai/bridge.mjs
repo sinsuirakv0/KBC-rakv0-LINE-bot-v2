@@ -1,12 +1,13 @@
 import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
-import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CopilotClient} from '@github/copilot-sdk';
 import {LabChat} from './chat.mjs';
 import {Kbc} from './kbc.mjs';
 import {loadMemory,saveMemory} from './memory.mjs';
+import {AI_START_RATIO, AI_STOP_RATIO, exceedsMemory, memoryLog, readCgroupMemory, watchAiMemory} from './resource-guard.mjs';
 
 const MID=/^p[0-9a-f]{32}$/;
 const room=/^m[0-9a-f]{32}$/;
@@ -24,7 +25,7 @@ function accountMap(env){
   }
   return entries;
 }
-export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient(opts),kbc,log=v=>console.log(JSON.stringify(v)),nowDay=quotaDay}={}){
+export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient(opts),kbc,log=v=>console.log(JSON.stringify(v)),nowDay=quotaDay,readMemory=readCgroupMemory,memoryPollMs=500}={}){
   const metrics=new Map();let busy=false;let activeClient;
   const handle=async function(input){
     if(!input||!MID.test(input.memberId)||!room.test(input.chatId)||typeof input.question!=='string'||size(input)>32000)throw Error('InvalidAiRequest');
@@ -40,13 +41,15 @@ export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient
     if(busy)return reply('AIは処理中です。少し待ってから再実行してください。',input.memory??null);
     if(usage.calls>=50||usage.credits>=1)return reply('本日のAI試験上限に達しました。',input.memory??null);
     busy=true;
-    let workspace,client,chat;
+    let workspace,client,chat,monitor,initialMemory;
     let counted=false;
     try{
-      // コンテナの残余メモリが少ないときは、通常のLINE動作を優先する。
-      const current=Number(await readFile('/sys/fs/cgroup/memory.current','utf8').catch(()=>0));
-      const max=Number(await readFile('/sys/fs/cgroup/memory.max','utf8').catch(()=>0));
-      if(Number.isFinite(max)&&max>0&&current>max*0.55)return reply('現在はBotのメモリ負荷が高いため、AIを起動できません。',input.memory??null);
+      // 解放可能なファイルキャッシュを除き、通常LINE処理のための余裕を確保する。
+      initialMemory=await readMemory();
+      if(exceedsMemory(initialMemory,AI_START_RATIO)){
+        log({kind:'ai_memory_guard',phase:'start',limitRatio:AI_START_RATIO,...memoryLog(initialMemory)});
+        return reply('現在はBotの実質メモリ負荷が高いため、AIを起動できません。少し待って再実行してください。',input.memory??null);
+      }
       workspace=await mkdtemp(join(tmpdir(),'kbc-ai-'));
       await writeFile(join(workspace,'settings.json'),JSON.stringify({remoteExport:false,enableMemory:false}),{mode:0o600});
       // CopilotのネイティブHTTPランタイムはOSのCAを利用する。Node.jsの内蔵CAだけでは足りない。
@@ -55,23 +58,33 @@ export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient
       const env={PATH:process.env.PATH,HOME:workspace,LANG:process.env.LANG??'C.UTF-8',TMPDIR:workspace,NODE_EXTRA_CA_CERTS:process.env.NODE_EXTRA_CA_CERTS??ca,SSL_CERT_FILE:ca,REQUESTS_CA_BUNDLE:ca,CURL_CA_BUNDLE:ca};
       client=createClient({mode:'empty',baseDirectory:workspace,workingDirectory:workspace,gitHubToken:account.token,useLoggedInUser:false,env,logLevel:'error'});
       activeClient=client;
+      monitor=watchAiMemory({read:readMemory,initial:initialMemory,intervalMs:memoryPollMs,onPressure:async m=>{
+        log({kind:'ai_memory_guard',phase:'running',limitRatio:AI_STOP_RATIO,...memoryLog(m)});
+        try{await client.forceStop();}catch{try{await client.stop();}catch{}}
+      }});
+      await monitor.sample();
+      if(monitor.pressure)throw Error('AiMemoryPressure');
       chat=new LabChat(client,kbc??new Kbc(),workspace,login);
       loadMemory(chat,input.memory);
       chat.calls=usage.calls;chat.spend=usage.credits;
       await chat.preflight();
       const result=await chat.turn(question,{displayName:cap(input.displayName,64)});
+      await monitor.sample();
+      if(monitor.pressure)throw Error('AiMemoryPressure');
       usage.calls=chat.calls;usage.credits=chat.spend;counted=true;
       const parts=[result,...(result.compression?[result.compression]:[])];
       for(const p of parts){if(Number.isFinite(p.inputTokens)&&Number.isFinite(p.outputTokens)){usage.inputTokens+=p.inputTokens;usage.outputTokens+=p.outputTokens;}else usage.measured=false;}
       // 文面・送信者MID・認証情報を標準ログへ出さない。
-      log({kind:'ai_usage',model:result.model,credits:result.totalCredits,cumulativeCredits:usage.credits,inputTokens:result.inputTokens,outputTokens:result.outputTokens,compressionCredits:result.compression?.credits??0,compressionInputTokens:result.compression?.inputTokens??null,compressionOutputTokens:result.compression?.outputTokens??null,recentMessages:result.recentMessages,summaryChars:result.summaryChars,recalledEntries:result.recalledEntries,contextBytes:result.contextBytes});
+      log({kind:'ai_usage',model:result.model,credits:result.totalCredits,cumulativeCredits:usage.credits,inputTokens:result.inputTokens,outputTokens:result.outputTokens,compressionCredits:result.compression?.credits??0,compressionInputTokens:result.compression?.inputTokens??null,compressionOutputTokens:result.compression?.outputTokens??null,recentMessages:result.recentMessages,summaryChars:result.summaryChars,recalledEntries:result.recalledEntries,contextBytes:result.contextBytes,memoryStart:memoryLog(initialMemory),memoryPeakWorkingSetMB:monitor.peakMB});
       return reply(result.reply,saveMemory(chat));
     }catch{
       if(chat&&!counted){usage.calls=chat.calls;usage.credits=chat.spend;usage.measured=false;}
+      if(monitor?.pressure)return reply('AI処理中にメモリ負荷が上昇したため、Botを保護してAIだけ停止しました。',input.memory??null);
       // 例外本文、URL、トークンなどは記録せず、固定の処理段階だけを残す。
-      log({kind:'ai_failure',code:'CopilotUnavailable',stage:chat?.failureStage??'setup'});
+      log({kind:'ai_failure',code:'CopilotUnavailable',stage:chat?.failureStage??'setup',memoryStart:memoryLog(initialMemory),memoryPeakWorkingSetMB:monitor?.peakMB??null});
       return reply('AIの認証・無料枠・通信を確認できなかったため停止しました。',input.memory??null);
     }finally{
+      await monitor?.close();
       try{await client?.stop();}catch{}
       if(workspace)await rm(workspace,{recursive:true,force:true}).catch(()=>{});
       activeClient=undefined;

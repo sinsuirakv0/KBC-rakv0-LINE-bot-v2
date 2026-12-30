@@ -20,7 +20,7 @@ Rustの `ai_memory` はトークMID×送信者MIDを主キーとする。現在�
 2. 共通Outbox PrepareMedia（AI同時待機1件、60秒待機制限）→ `ai::prepare` がSQLiteから本人の記憶を取得し、127.0.0.1のランダムポートの内部Bridgeへ要求。
 3. `startAiBridge` → `createAiHandler` → `LabChat`。SDKは空のworkspaceと最小環境変数、組込みtool無効、推論ごとにKBC公開検証DBを固定オリジンからSHA-256照合して取得（常駐cacheなし）、LINE操作toolなし。
 4. `statDisplay` でKBC表示名のまま整形。 `finish_media` のtransactionで記憶と通常送信Actionを確定する。既存の共通配送Workerから返信。
-5. CoreとBridgeの起動失敗は区別し、Bridgeの失敗はAIだけを無効化する。cgroup使用量が55%を超える場合はAI起動を見送る。SDKを常駐起動しない。
+5. CoreとBridgeの起動失敗は区別し、Bridgeの失敗はAIだけを無効化する。cgroupの実質使用量（memory.currentから解放可能な非アクティブファイルキャッシュを除いた値）が55%を超える場合はAI起動を見送る。AI実行中は500ms間隔で監視し、実質使用量が85%を超えたらSDKの子プロセスだけを停止する。SDKを常駐起動しない。
 
 ## 検証
 
@@ -30,3 +30,5 @@ Rustの `ai_memory` はトークMID×送信者MIDを主キーとする。現在�
 2026-12-31: [検証Actions](https://github.com/sinsuirakv0/KBC-rakv0-LINE-bot-v2/actions/runs/52805563069) でAIの15テスト、RustのAIテスト、全体build、smoke / smoke:commands / smoke:ocが成功。KBCキャッシュを推論単位へ変更した後もAI15テスト成功。認証なしのSDK起動では別環境で追加RSS約53MiB（実推論時の値ではない）。
 
 2026-12-31: Northflankの実コンテナでPATのGitHub `/user` はHTTP 200・本人一致だが、Copilot SDKのアカウントセッションとQuotaがTLS通信に失敗した。OSのCAパッケージが未導入と判明。Node.js標準の信頼済みルートCAを一時指定すると、本人・Free SKU・チャット残量99.9%・超過利用不可を確認できた（推論なし）。本番DockerにDebian `ca-certificates` を追加し、Copilotの子プロセスだけにCAバンドルを明示。CAの無効化はしない。`ai_failure` には秘密情報を含まない固定の失敗段階を追加した。
+
+2026-12-31: 512MBのNorthflank実コンテナで memory.current=351.8MB、inactive_file=102.9MB、実質使用量約248.9MB、OOM/OOM kill=0を確認。総使用量での55%判定を実質使用量に変更し、実行中85%の監視とAI子プロセス停止を追加。`ai_memory_guard` と `ai_usage` / `ai_failure` にメモリ実測値を記録する。実推論の最大使用量はLINEでの動作試験で確認する。
