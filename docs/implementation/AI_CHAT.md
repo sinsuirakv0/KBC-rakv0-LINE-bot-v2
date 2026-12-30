@@ -18,11 +18,13 @@ Rustの `ai_memory` はトークMID×送信者MIDを主キーとする。現在�
 
 1. `oc::ingest` → 通常のContext照会 → `oc::complete` の `bot_rank` → `ai::enqueue`
 2. 共通Outbox PrepareMedia（AI同時待機1件、60秒待機制限）→ `ai::prepare` がSQLiteから本人の記憶を取得し、127.0.0.1のランダムポートの内部Bridgeへ要求。
-3. `startAiBridge` → `createAiHandler` → `LabChat`。SDKは空のworkspaceと最小環境変数、組込みtool無効、KBC公開検証DBを固定オリジンからSHA-256照合して取得、LINE操作toolなし。
+3. `startAiBridge` → `createAiHandler` → `LabChat`。SDKは空のworkspaceと最小環境変数、組込みtool無効、推論ごとにKBC公開検証DBを固定オリジンからSHA-256照合して取得（常駐cacheなし）、LINE操作toolなし。
 4. `statDisplay` でKBC表示名のまま整形。 `finish_media` のtransactionで記憶と通常送信Actionを確定する。既存の共通配送Workerから返信。
 5. CoreとBridgeの起動失敗は区別し、Bridgeの失敗はAIだけを無効化する。cgroup使用量が55%を超える場合はAI起動を見送る。SDKを常駐起動しない。
 
 ## 検証
 
 `npm run smoke:ai` は既存試験の再利用、KBC項目名、級別記憶・履歴容量・関連検索・トークン計測・未登録MIDの無推論を確認。Rustのscope/TTLとコマンド検証は `cargo test --locked -p kbc-core ai::tests`。
-512MBコンテナ上の実RSS・Copilot本人認証・実OC返信・他のprepareMediaと競合する場合の応答遅延は未検証。検証ブランチのため本番mainにはまだ反映しない。AIの推論待ち中は共通準備Workerの他の重いタスクが遅れることがあるが、受信と通常の配送Workerは別。実測前に常時有効化しない。
+512MBコンテナ上の実RSS・Copilot本人認証・実OC返信・他のprepareMediaと競合する場合の応答遅延は未検証。mainへコードを反映しても既定では無効。実際の有効化は秘密設定・本人認証・稼働監視を行った後に選択する。AIの推論待ち中は共通準備Workerの他の重いタスクが遅れることがあるが、受信と通常の配送Workerは別。実測前に常時有効化しない。
+
+2026-12-31: [検証Actions](https://github.com/sinsuirakv0/KBC-rakv0-LINE-bot-v2/actions/runs/52805563069) でAIの15テスト、RustのAIテスト、全体build、smoke / smoke:commands / smoke:ocが成功。KBCキャッシュを推論単位へ変更した後もAI15テスト成功。認証なしのSDK起動では別環境で追加RSS約53MiB（実推論時の値ではない）。
