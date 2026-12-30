@@ -24,7 +24,7 @@ function accountMap(env){
   }
   return entries;
 }
-export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient(opts),kbc=new Kbc(),log=v=>console.log(JSON.stringify(v)),nowDay=quotaDay}={}){
+export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient(opts),kbc,log=v=>console.log(JSON.stringify(v)),nowDay=quotaDay}={}){
   const metrics=new Map();let busy=false;let activeClient;
   const handle=async function(input){
     if(!input||!MID.test(input.memberId)||!room.test(input.chatId)||typeof input.question!=='string'||size(input)>32000)throw Error('InvalidAiRequest');
@@ -52,7 +52,7 @@ export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient
       const env={PATH:process.env.PATH,HOME:workspace,LANG:process.env.LANG??'C.UTF-8',TMPDIR:workspace,NODE_EXTRA_CA_CERTS:process.env.NODE_EXTRA_CA_CERTS,SSL_CERT_FILE:process.env.SSL_CERT_FILE};
       client=createClient({mode:'empty',baseDirectory:workspace,workingDirectory:workspace,gitHubToken:account.token,useLoggedInUser:false,env,logLevel:'error'});
       activeClient=client;
-      chat=new LabChat(client,kbc,workspace,login);
+      chat=new LabChat(client,kbc??new Kbc(),workspace,login);
       loadMemory(chat,input.memory);
       chat.calls=usage.calls;chat.spend=usage.credits;
       await chat.preflight();
