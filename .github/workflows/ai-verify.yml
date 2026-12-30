@@ -1,0 +1,27 @@
+name: LINE AI feature verification
+on:
+  push:
+    branches: [feature/ai-copilot-chat]
+    paths:
+      - .github/workflows/ai-verify.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && github.ref == 'refs/heads/feature/ai-copilot-chat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci --ignore-scripts
+      - run: npm run smoke:ai
+      - run: cargo test --locked -p kbc-core ai::tests
+      - run: npm run build
+      - run: npm run smoke
+      - run: npm run smoke:commands
+      - run: npm run smoke:oc
