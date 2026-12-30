@@ -2,7 +2,7 @@
 
 ## 利用範囲
 
-- OpenChatの `!ai 質問` / `o.ai 質問`。既存のBOT管理者（rank 2）による実行だけを許可する。既存のContext照会・所属確認・完全一致の「健康おじ」判定を共有する。表示名は権限キーにも記憶キーにも使わない。
+- OpenChatの `!ai 質問` / `o.ai 質問`。一般メンバーも外部無料AIを利用可能。Copilot SDKのみBOT管理者（rank >= 2）かつ本人認証済みを許可する。既存のContext照会・所属確認・完全一致の「健康おじ」判定を共有する。表示名は権限キーにも記憶キーにも使わない。
 - `!ai reset` は現在トーク×本人だけの記憶削除。`!ai status` は起動中のUTC日次利用量。推論しない。
 - 既定は無効。通常TalkではOC管理者権限を確かめられないので対象外。
 - Copilot Freeの個人認証は各利用者のアカウントで用意し、他人の個人枠の共有にはしない。NorthflankのSecretで `KBC_AI_ENABLED=1` と `KBC_AI_COPILOT_ACCOUNTS`（JSON: OC pMID → {login,token}）を設定する。秘密値の例は .env.example。Gitに実トークンを入れない。SDKの本人・Free SKU・残量・超過利用不可を確認できない場合は停止。
@@ -32,3 +32,11 @@ Rustの `ai_memory` はトークMID×送信者MIDを主キーとする。現在�
 2026-12-31: Northflankの実コンテナでPATのGitHub `/user` はHTTP 200・本人一致だが、Copilot SDKのアカウントセッションとQuotaがTLS通信に失敗した。OSのCAパッケージが未導入と判明。Node.js標準の信頼済みルートCAを一時指定すると、本人・Free SKU・チャット残量99.9%・超過利用不可を確認できた（推論なし）。本番DockerにDebian `ca-certificates` を追加し、Copilotの子プロセスだけにCAバンドルを明示。CAの無効化はしない。`ai_failure` には秘密情報を含まない固定の失敗段階を追加した。
 
 2026-12-31: 512MBのNorthflank実コンテナで memory.current=351.8MB、inactive_file=102.9MB、実質使用量約248.9MB、OOM/OOM kill=0を確認。総使用量での55%判定を実質使用量に変更し、実行中85%の監視とAI子プロセス停止を追加。`ai_memory_guard` と `ai_usage` / `ai_failure` にメモリ実測値を記録する。実推論の最大使用量はLINEでの動作試験で確認する。
+
+## マルチプロバイダー（試験ブランチ）
+- Cloudflare Workers AI: GLM-4.7-Flash → Gemma 4 26B。Groq: Qwen3.8-27B → GPT-OSS 20B。通常会話はCloudflare、KBC・複雑な質問はGroq、複雑な管理者質問は本人のCopilotを優先する。失敗・枠不足時のみ別モデルへ。モデルの品質は実APIテスト結果から再調整する。
+- OCのコンテキスト取得・所属確認で検証したrank >= 2という情報をRustから内部ポートへ渡す。既存MID認証設定とのAND条件でCopilotを利用可能。一般メンバーは明示指定・失敗時のfallback・プロンプトによる指示でもSDKを起動しない。管理者の `!ai copilot 質問` は本人認証が必要。
+- `KBC_AI_EXTERNAL_FREE_ONLY=1` はCloudflare/Groqの実際のアカウントが無料プランであることをオペレーターが確認してから設定する。キーはNorthflankの専用Secret。Cloudflareは `KBC_AI_CF_ACCOUNT_ID` と `KBC_AI_CF_TOKEN`、Groqは `KBC_AI_GROQ_KEY`。未設定は無効。SDKの既存無料枠安全確認は維持。外部APIはネイティブfetchのみ、固定された公式URLとモデルID以外には送信しない。Cloudflareの日次8500 Neurons概算、Groqは対象モデルあたり日次85リクエスト・17万トークンで抑制。公式のアカウント全体利用量ではなくBot起動中の独自安全枠であり、再起動・他サービスの利用量に注意。一般メンバーは同一MIDごと25問答/日、8秒間隔。その他の有料モデルへのfallbackなし。
+- 共通のKBC・会話記憶処理と表示名を利用する。外部APIには自動取得した表示名、MID、メール、認証トークンの既知形式を送らない（会話本文に自ら記載した個人情報を完全検出するものではない）。OC全体のメッセージは渡さない。利用前にヘルプの外部送信注意を確認する。一般メンバーの応答なし・個別権限がない場合もCopilotへ切り替えない。
+- 外部AIの起動時メモリ閾値70%、実行時85%。既存Copilotの55%/85%は変更なし。最大3回のモデル候補、外部APIの1回の推論内は最大3 HTTPリクエスト・最大4KBC検索。KBC取得中も中断可能。失敗時は以前の記憶を保持。モデルごとの実測トークン、呼び出し回数、メモリピークのみをログに記録。
+- 試験 `npm run smoke:ai` と `Multi-provider AI verification`。実際のCloudflare/Groqは専用試験キーをActions Secretsに設定し、`live=true` を指定。公開済みKBC DBをその場でハッシュ検証し、架空の日本語メッセージ、記憶、実キャラID・形態・Lv・数値・Lv変更のテストを推論。LINE本番への送信や既存認証情報利用なし。
