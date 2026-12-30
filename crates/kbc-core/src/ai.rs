@@ -15,6 +15,8 @@ pub struct Request {
     pub member_id: String,
     pub display_name: String,
     pub question: String,
+    #[serde(default)]
+    pub allow_copilot: bool,
 }
 #[derive(Deserialize)]
 pub struct Output {
@@ -80,7 +82,7 @@ pub async fn prepare(runtime: &Runtime, request: &Request) -> Result<Output> {
     }
     let secret=std::env::var("KBC_AI_LOCAL_SECRET")?;
     let data=serde_json::json!({"chatId":request.chat_id,"memberId":request.member_id,
-        "displayName":request.display_name,"question":request.question,"memory":memory});
+        "displayName":request.display_name,"question":request.question,"allowCopilot":request.allow_copilot,"memory":memory});
     let client=reqwest::Client::builder().timeout(Duration::from_secs(95)).redirect(reqwest::redirect::Policy::none()).no_proxy().build()?;
     let response=client.post(endpoint).bearer_auth(secret).header("content-type","application/json")
         .body(serde_json::to_string(&data)?).send().await?;
@@ -124,7 +126,7 @@ mod tests {
         let mut db=Connection::open_in_memory()?;
         initialize(&db)?;
         let tx=db.transaction()?;
-        let r=|chat:&str,member:&str|Request{chat_id:chat.into(),member_id:member.into(),display_name:"健康おじ".into(),question:"質問".into()};
+        let r=|chat:&str,member:&str|Request{chat_id:chat.into(),member_id:member.into(),display_name:"健康おじ".into(),question:"質問".into(),allow_copilot:false};
         let out=|m:&str|Output{text:"応答".into(),memory:Some(serde_json::json!({"memory":m}))};
         remember(&tx,&r("a","member"),&out("1"),1)?;
         remember(&tx,&r("b","member"),&out("2"),2)?;
