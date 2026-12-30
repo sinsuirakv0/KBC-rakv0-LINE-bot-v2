@@ -22,3 +22,4 @@
 ・bot -botの設定
 ・test -実環境でのbot試験
 ・oc
+!ai : AIチャット（OC・BOT管理者限定）

@@ -20,6 +20,7 @@ pub const MAX_OUTPUT_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub enum MediaRequest {
+    Ai(crate::ai::Request),
     EventData(crate::event_data::Request),
     Schedule { date: Option<String> },
     Download { path: String },
@@ -163,13 +164,14 @@ impl Runtime {
                 _ => None,
             };
             let is_motion = matches!(&job.request, MediaRequest::Motion(_));
+            let is_ai = matches!(&job.request, MediaRequest::Ai(_));
             let resume_remote = is_motion
                 && self.motion_remote.is_some()
                 && matches!(
                     previous_code.as_str(),
                     "MotionLocalRunning" | "MotionRemotePending"
                 );
-            let execution_seconds = if is_motion && self.motion_remote.is_some() {
+            let execution_seconds = if is_ai { 100 } else if is_motion && self.motion_remote.is_some() {
                 1860
             } else {
                 600
@@ -187,6 +189,13 @@ impl Runtime {
                 Duration::from_secs(600 + execution_seconds).saturating_sub(context.queue_wait),
             );
             let future = async {
+                if let MediaRequest::Ai(request) = &job.request {
+                    let output = tokio::select! {
+                        _ = context.cancellation.cancelled() => return Err("AiCancelled".into()),
+                        result = crate::ai::prepare(self, request) => result?,
+                    };
+                    return Ok(MediaOutput::Ai { request:request.clone(), output });
+                }
                 if let MediaRequest::EventData(request) = job.request {
                     let output = tokio::select! {
                         _ = context.cancellation.cancelled() => return Err("MediaCancelled".into()),
@@ -223,7 +232,7 @@ impl Runtime {
                 .await
             };
             tokio::pin!(future);
-            let outcome = if (!resume_remote && context.queue_wait > Duration::from_secs(600))
+            let outcome = if (is_ai && context.queue_wait > Duration::from_secs(60)) || (!resume_remote && context.queue_wait > Duration::from_secs(600))
                 || execution_limit.is_zero()
             {
                 Err("MediaQueueExpired".into())
@@ -233,7 +242,11 @@ impl Runtime {
                     _ = self.cancel.cancelled() => {
                         context.cancellation.cancel();
                         if tokio::time::timeout(Duration::from_secs(15), &mut future).await.is_err() { return Err("MediaCancellationStalled".into()); }
-                        self.database.lock().map_err(|_| "DatabaseLock")?.execute("UPDATE actions SET status='queued' WHERE id=?1 AND status='preparing'", [&action_id])?;
+                        if is_ai {
+                            self.database.lock().map_err(|_| "DatabaseLock")?.execute("UPDATE actions SET status='failed',payload='',code='AiInterrupted',completed=?2 WHERE id=?1 AND status='preparing'",params![action_id,now_ms()])?;
+                        } else {
+                            self.database.lock().map_err(|_| "DatabaseLock")?.execute("UPDATE actions SET status='queued' WHERE id=?1 AND status='preparing'", [&action_id])?;
+                        }
                         return Ok(());
                     },
                     result = &mut future => result,
@@ -291,7 +304,7 @@ impl Runtime {
         resume_remote: bool,
     ) -> Result<MediaOutput> {
         match request {
-            MediaRequest::Schedule { .. } | MediaRequest::EventData(_) => {
+            MediaRequest::Schedule { .. } | MediaRequest::EventData(_) | MediaRequest::Ai(_) => {
                 Err("InvalidMediaRequest".into())
             }
             MediaRequest::FileList { session_id } => {
@@ -481,6 +494,7 @@ impl Runtime {
             replace_message_id,
             mut is_prompt,
             created_at_ms,
+            request,
             ..
         } = action
         else {
@@ -492,7 +506,12 @@ impl Runtime {
         let mut attachment = None;
         let mut file_list_ready = false;
         let mut thread_contents = None;
+        let was_ai = serde_json::from_str::<MediaJob>(&request).is_ok_and(|j|matches!(j.request,MediaRequest::Ai(_)));
         match outcome {
+            Ok(MediaOutput::Ai { request, output }) => {
+                crate::ai::remember(&tx, &request, &output, now_ms())?;
+                text = output.text;
+            }
             Ok(MediaOutput::EventData { .. }) => unreachable!(),
             Ok(MediaOutput::Thread(contents)) => {
                 text = if crate::talk::is_chat(&chat_id) {
@@ -557,7 +576,9 @@ impl Runtime {
             }
             Err(error) => {
                 eprintln!("Media preparation failed: {error}");
-                text = if let Some(key) = failure_message {
+                text = if was_ai {
+                    "AIを利用できませんでした。時間をおいて再実行してください。"
+                } else if let Some(key) = failure_message {
                     message_catalog.literal(key)
                 } else if error.to_string() == "MediaMemoryBudgetExceeded" {
                     message!(message_catalog, "media.finish_media_02")
@@ -632,6 +653,7 @@ impl Runtime {
     }
 }
 enum MediaOutput {
+    Ai { request:crate::ai::Request, output:crate::ai::Output },
     EventData {
         request: crate::event_data::Request,
         output: crate::event_data::Output,

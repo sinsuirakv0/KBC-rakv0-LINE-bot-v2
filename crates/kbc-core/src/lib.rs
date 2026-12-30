@@ -12,6 +12,7 @@ use kbc_protocol::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::sync::Notify;
 
+mod ai;
 mod abyss_border;
 mod abyss_model;
 mod asset_platform;
@@ -133,6 +134,7 @@ impl Runtime {
             [&config.owner_id],
         )?;
         permissions::initialize(&mut db, config.permissions_path.as_deref())?;
+        ai::initialize(&db)?;
         oc::initialize(&db)?;
         abyss_border::initialize(&db)?;
         commands::sessions::initialize(&db)?;
@@ -149,6 +151,10 @@ impl Runtime {
         }
         // 読み取りだけのOC照会は再実行できる。更新の結果不明と区別する。
         db.execute("UPDATE actions SET status='queued' WHERE status='sending' AND json_extract(payload,'$.type')='ocApi' AND json_extract(payload,'$.request.type') IN ('context','member','chats')", [])?;
+        // AIの推論は外部課金・クォータを消費するため、再起動で未完了の依頼を再実行しない。
+        db.execute("UPDATE actions SET status='failed',payload='',code='AiRestarted',completed=?1
+            WHERE status IN ('queued','preparing') AND json_extract(payload,'$.type')='prepareMedia'
+            AND json_extract(json_extract(payload,'$.request'),'$.request.Ai') IS NOT NULL", [now_ms()])?;
         // 取り出しただけの操作は再待機、通信開始済みは勝手に再投稿しない。
         db.execute(
             "UPDATE actions SET status='queued' WHERE status IN ('claimed','preparing','querying')",
@@ -345,6 +351,7 @@ impl Runtime {
         let cleanup_due = now >= self.next_cleanup_ms.load(Ordering::Relaxed);
         tx.execute("DELETE FROM sessions WHERE expires<=?1", [now])?;
         if cleanup_due {
+            ai::cleanup(&tx, now)?;
             // 未解決操作のIDは残す。頻繁な空checkpoint保存で全行を掃除しない。
             tx.execute("DELETE FROM events WHERE received < ?1 AND NOT EXISTS
                 (SELECT 1 FROM actions WHERE event_id=events.id AND status IN ('queued','preparing','claimed','querying','sending','unknown'))", [now - RETENTION_MS])?;

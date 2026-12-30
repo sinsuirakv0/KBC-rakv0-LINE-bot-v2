@@ -55,7 +55,7 @@ pub(crate) fn ingest(
         ("id", _) => message!(catalog, "talk.id_help").into(),
         ("help", [name]) if name == "id" => message!(catalog, "talk.id_help").into(),
         ("xorshift", [name, ..]) if name == "mes" => message!(catalog, "talk.oc_only").into(),
-        ("oc" | "bot" | "test" | "gmttmes", _) => message!(catalog, "talk.oc_only").into(),
+        ("oc" | "bot" | "test" | "gmttmes" | "ai", _) => message!(catalog, "talk.oc_only").into(),
         ("help", [name]) if matches!(name.as_str(), "oc" | "bot" | "test") => message!(catalog, "talk.oc_only").into(),
         // 通常トークでは参加者が現在のトークの通知だけ設定できる。別トークやOCの設定は変更しない。
         ("pushsetting", _) if !args.is_empty() => crate::store_update::configure(runtime, tx, event, &args)?,

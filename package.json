@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "generate:protocol": "node scripts/native.cjs generate",
     "build:native": "node scripts/native.cjs build",
@@ -22,13 +24,17 @@
     "smoke:logs": "node dist/smoke-logs.js",
     "snapshot:search": "node scripts/search-snapshot.cjs",
     "verify:media": "node experiments/commands/verify-media.mjs",
-    "start": "node --env-file-if-exists=.env dist/main.js"
+    "start": "node --env-file-if-exists=.env dist/main.js",
+    "smoke:ai": "node --test ai/*.test.mjs"
   },
   "dependencies": {
     "@evex/linejs": "npm:@jsr/evex__linejs@3.6.14",
-    "thrift": "0.25.0"
+    "thrift": "0.25.0",
+    "@github/copilot-sdk": "1.0.34"
   },
-  "overrides": { "thrift": "$thrift" },
+  "overrides": {
+    "thrift": "$thrift"
+  },
   "devDependencies": {
     "@types/node": "^24",
     "@types/thrift": "^0.10.17",

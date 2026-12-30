@@ -24,6 +24,7 @@ COPY --from=adapter /build/node_modules ./node_modules
 COPY --from=adapter /build/dist ./dist
 COPY package.json ./
 COPY content ./content
+COPY ai ./ai
 COPY data/search ./data/search
 COPY scripts/search-snapshot.cjs ./scripts/search-snapshot.cjs
 COPY scripts/asset-platform.cjs ./scripts/asset-platform.cjs

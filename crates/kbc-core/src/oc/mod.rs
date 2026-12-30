@@ -518,6 +518,7 @@ pub fn ingest(
                 body: String::new(),
             })
         })
+        .or_else(|| crate::ai::parse(text).map(|body| Input {name:"ai".into(), args:vec![], body}))
         .or_else(|| id::parse(text))
         .or_else(|| test_reply::parse(text))
         .or_else(|| test::parse(text))
@@ -732,6 +733,16 @@ pub fn complete(
                 store_setting::execute(runtime, tx, &job, now)
             } else if job.input.name == "bot" {
                 bot_management::execute(runtime, tx, &mut job, now)
+            } else if job.input.name == "ai" {
+                if bot_rank(tx, &job)? < 2 {
+                    return reply(tx, &job, message!(message_catalog, "common.bot_admin_only"), now);
+                }
+                let (event, chat, _, actor, _) = identity(&job.event);
+                let name = job.context.as_ref().ok_or("MissingOcContext")?.actor.name.clone();
+                crate::ai::enqueue(runtime, tx, event, crate::ai::Request {
+                    chat_id:chat.into(), member_id:actor.into(), display_name:name,
+                    question:job.input.body.clone(),
+                }, now)
             } else if job.input.name == "gmttmes" {
                 gmtt::execute(runtime, tx, &job, now)
             } else if job.input.name == "abyssborder-setting" {

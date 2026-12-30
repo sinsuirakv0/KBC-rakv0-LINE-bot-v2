@@ -1,6 +1,7 @@
 ﻿import { SquareDirectory } from "./adapter/square.js";
 import { BaseClient, type Device } from "@evex/linejs/base";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createServer } from "node:http";
 import { AuthStorage } from "./adapter/storage.js";
 import { recoverTalkKeys } from "./adapter/talk-keys.js";
@@ -110,6 +111,7 @@ async function main(): Promise<void> {
   let receiver: Receiver | undefined;
   let talk: TalkReceiver | undefined;
   let logs: LogSync | undefined;
+  let stopAi: (() => Promise<void>) | undefined;
   const connectionState = () => recovery.blocked ? recovery.state : receiver?.status ?? "starting";
   const monitor = new RuntimeMonitor(gate, QUERY_WORKERS, DELIVERY_WORKERS,
     () => ({ state: connectionState(), chats: receiver?.metrics.listedChats ?? 0 }));
@@ -186,6 +188,18 @@ async function main(): Promise<void> {
         if (relogin !== "not-requested") console.log(JSON.stringify({ kind: "talk-e2ee-relogin", state: relogin }));
       }
     }
+    // AIは明示的に有効化された場合のみ、ローカル専用ブリッジを準備する。
+    delete process.env.KBC_AI_LOCAL_URL;
+    delete process.env.KBC_AI_LOCAL_SECRET;
+    if (process.env.KBC_AI_ENABLED === "1") {
+      try {
+        const bridge = await import(pathToFileURL(resolve("ai/bridge.mjs")).href);
+        stopAi = await bridge.startAiBridge();
+      } catch {
+        process.env.KBC_AI_ENABLED = "0";
+        console.error(JSON.stringify({ kind: "ai_startup_failure", code: "AiBridgeUnavailable" }));
+      }
+    }
     startup("initialize-core");
     core = createCore({ databasePath, ownerId: client.profile.mid, restoredFromBackup,
       logsEnabled: Boolean(persistence) && process.env.OC_LOGS_ENABLED === "1",
@@ -234,6 +248,7 @@ async function main(): Promise<void> {
   } finally {
     stop();
     core?.shutdown();
+    await stopAi?.().catch(() => {});
     await Promise.allSettled(tasks);
     try {
       await storage.flush();
