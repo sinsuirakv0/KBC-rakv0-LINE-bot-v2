@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CopilotClient} from '@github/copilot-sdk';
 import {LabChat} from './chat.mjs';
+import {classify,providerOrder,externalConfig,ExternalUsage,externalInference,stripPrivate} from './providers.mjs';
 import {Kbc} from './kbc.mjs';
 import {loadMemory,saveMemory} from './memory.mjs';
 import {AI_START_RATIO, AI_STOP_RATIO, exceedsMemory, memoryLog, readCgroupMemory, watchAiMemory} from './resource-guard.mjs';
@@ -25,13 +26,13 @@ function accountMap(env){
   }
   return entries;
 }
-export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient(opts),kbc,log=v=>console.log(JSON.stringify(v)),nowDay=quotaDay,readMemory=readCgroupMemory,memoryPollMs=500}={}){
+function createCopilotHandler(accounts,{createClient=(opts)=>new CopilotClient(opts),kbc,log=v=>console.log(JSON.stringify(v)),nowDay=quotaDay,readMemory=readCgroupMemory,memoryPollMs=500}={}){
   const metrics=new Map();let busy=false;let activeClient;
   const handle=async function(input){
     if(!input||!MID.test(input.memberId)||!room.test(input.chatId)||typeof input.question!=='string'||size(input)>32000)throw Error('InvalidAiRequest');
     const question=cap(input.question.trim(),600);
     if(question==='reset'||question==='記憶削除')return reply('このトークでのあなたのAI記憶を削除しました。',null);
-    const account=accounts.get(input.memberId);
+    const account=input.allowCopilot===true?accounts.get(input.memberId):undefined;
     if(!account)return reply('GitHub Copilotの本人認証が未設定です。管理者へご確認ください。',input.memory??null);
     const login=account.login.toLowerCase(),day=nowDay();
     let usage=metrics.get(login);
@@ -76,7 +77,7 @@ export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient
       for(const p of parts){if(Number.isFinite(p.inputTokens)&&Number.isFinite(p.outputTokens)){usage.inputTokens+=p.inputTokens;usage.outputTokens+=p.outputTokens;}else usage.measured=false;}
       // 文面・送信者MID・認証情報を標準ログへ出さない。
       log({kind:'ai_usage',model:result.model,credits:result.totalCredits,cumulativeCredits:usage.credits,inputTokens:result.inputTokens,outputTokens:result.outputTokens,compressionCredits:result.compression?.credits??0,compressionInputTokens:result.compression?.inputTokens??null,compressionOutputTokens:result.compression?.outputTokens??null,recentMessages:result.recentMessages,summaryChars:result.summaryChars,recalledEntries:result.recalledEntries,contextBytes:result.contextBytes,memoryStart:memoryLog(initialMemory),memoryPeakWorkingSetMB:monitor.peakMB});
-      return reply(result.reply,saveMemory(chat));
+      return {...reply(result.reply,saveMemory(chat)),success:true};
     }catch{
       if(chat&&!counted){usage.calls=chat.calls;usage.credits=chat.spend;usage.measured=false;}
       if(monitor?.pressure)return reply('AI処理中にメモリ負荷が上昇したため、Botを保護してAIだけ停止しました。',input.memory??null);
@@ -94,12 +95,97 @@ export function createAiHandler(accounts,{createClient=(opts)=>new CopilotClient
   handle.stop=async()=>{try{await activeClient?.stop();}catch{}};
   return handle;
 }
+export function createAiHandler(accounts,options={}){
+  const {external={},fetchImpl=fetch,kbc,readMemory=readCgroupMemory,log=v=>console.log(JSON.stringify(v)),nowDay=quotaDay,now=Date.now,memoryPollMs=500}=options;
+  const copilot=createCopilotHandler(accounts,options);
+  const usage=new ExternalUsage(nowDay,now);
+  const memberUsage=new Map();let busy=false,activeAbort;
+  const handle=async input=>{
+    if(!input||!MID.test(input.memberId)||!room.test(input.chatId)||typeof input.question!=='string'||size(input)>32000)throw Error('InvalidAiRequest');
+    const question=cap(input.question.trim(),600);
+    const previous=input.memory??null;
+    const canCopilot=input.allowCopilot===true&&accounts.has(input.memberId);
+    if(question==='reset'||question==='記憶削除')return reply('このトークでのあなたのAI記憶を削除しました。',null);
+    if(question==='status'){
+      const externalStatus=usage.status();
+      const copilotStatus=canCopilot?(await copilot(input)).text:'';
+      return reply([copilotStatus, Object.keys(external).length?'外部AI利用状況（UTC当日・この起動中）\n'+(externalStatus||'推論なし'):'',!canCopilot&&!externalStatus&&!Object.keys(external).length?'外部AI未設定。CopilotはBOT管理者の本人認証が必要です。':''].filter(Boolean).join('\n\n'),previous);
+    }
+    if(!question)return reply('!ai 質問 / !ai status / !ai reset',previous);
+    // Explicit override is supported for the authorized account only; never derive permission from the prompt or memory.
+    const forced=question.match(/^copilot(?:\s+([\s\S]+))?$/i);
+    if(forced&&!canCopilot)return reply('CopilotはBOT管理者かつ本人認証済みの方だけ利用できます。',previous);
+    if(forced&&!forced[1])return reply('!ai copilot 質問',previous);
+    const actual=forced?forced[1]:question;
+    const intent=classify(actual,previous?.lastRefs??[]);
+    const order=providerOrder(intent,{copilot:canCopilot,external,forceProvider:forced?'copilot':null});
+    if(!order.length)return reply('外部AIは未設定です。CopilotはBOT管理者かつ本人認証済みの方のみ利用できます。',previous);
+    if(busy)return reply('AIは処理中です。少し待ってから再実行してください。',previous);
+    // Shared account quota is not per user. Bound general-member traffic and memory use.
+    const key=input.memberId,d=nowDay();
+    let member=memberUsage.get(key);
+    if(!member||member.day!==d){
+      if(memberUsage.size>=2048)for(const [k,v] of memberUsage)if(v.day!==d)memberUsage.delete(k);
+      if(memberUsage.size>=2048&&!memberUsage.has(key))return reply('AIの日次利用者数上限です。',previous);
+      member={day:d,count:0,last:0};memberUsage.set(key,member);
+    }
+    if(input.allowCopilot!==true&&(member.count>=25||member.last&&now()-member.last<8000))return reply('AIの利用間隔または1日の利用上限に達しました。少し待って再実行してください。',previous);
+    member.count++;member.last=now();
+    busy=true;
+    const deadline=Date.now()+70000;
+    let lastFailure,attempts=0;
+    try{
+      for(const spec of order){
+        // Never spend all the time on fallback retries; each attempt is accounted for.
+        if(Date.now()>=deadline||attempts>=3)break;
+        if(spec.provider==='copilot'){
+          // Second check at the dispatch point, including fallback and forced routes.
+          if(!canCopilot||input.allowCopilot!==true)continue;
+          if(attempts&&Date.now()>deadline-45000)continue;
+          attempts++;
+          const result=await copilot({...input,question:actual});
+          if(result.success||forced||order.length===1)return result;
+          lastFailure=result;continue;
+        }
+        if(!usage.ready(spec))continue;
+        const initial=await readMemory();
+        if(exceedsMemory(initial,0.70)){
+          log({kind:'ai_memory_guard',phase:'external-start',provider:spec.provider,limitRatio:0.70,...memoryLog(initial)});
+          lastFailure=reply('Botの実質メモリ負荷が高いためAIを見送りました。',previous);continue;
+        }
+        attempts++;
+        const controller=new AbortController();activeAbort=controller;
+        const monitor=watchAiMemory({read:readMemory,initial,intervalMs:memoryPollMs,onPressure:async m=>{controller.abort();log({kind:'ai_memory_guard',provider:spec.provider,phase:'external-running',limitRatio:AI_STOP_RATIO,...memoryLog(m)});}});
+        let chat;
+        try{
+          chat=new LabChat(null,kbc??new Kbc({signal:controller.signal}),'');
+          loadMemory(chat,previous);
+          chat.infer=externalInference(spec,external[spec.provider],usage,{fetchImpl,signal:controller.signal,deadline:Math.min(deadline,Date.now()+33000)});
+          // Display name remains local; do not send OC member IDs or automatically fetched names to new providers.
+          const result=await chat.turn(stripPrivate(actual),{displayName:cap(input.displayName,64),external:true,requireKbc:intent.requireKbc,omitTools:intent.greeting});
+          await monitor.sample();
+          if(monitor.pressure)throw Error('AiMemoryPressure');
+          log({kind:'ai_usage',provider:spec.provider,model:spec.model,credits:0,inputTokens:result.inputTokens,outputTokens:result.outputTokens,apiRequests:result.apiRequests,compressionInputTokens:result.compression?.inputTokens??null,compressionOutputTokens:result.compression?.outputTokens??null,recentMessages:result.recentMessages,summaryChars:result.summaryChars,recalledEntries:result.recalledEntries,contextBytes:result.contextBytes,memoryStart:memoryLog(initial),memoryPeakWorkingSetMB:monitor.peakMB});
+          return {...reply(result.reply,saveMemory(chat)),success:true};
+        }catch(e){
+          // Do not log exceptions, text, headers or raw responses.
+          log({kind:'ai_failure',provider:spec.provider,model:spec.model,code:monitor.pressure?'AiMemoryPressure':/^(?:Provider(?:Http\d{3}|Limit|Timeout|ContextLimit|ResponseLimit)|ToolLimit|UnknownTool|InvalidToolArguments|EmptyProviderAnswer)$/.test(e?.code??'')?e.code:'ExternalUnavailable',memoryPeakWorkingSetMB:monitor.peakMB});
+          if(monitor.pressure)return reply('AI処理中のメモリ負荷上昇により停止しました。',previous);
+        }finally{controller.abort();activeAbort=undefined;await monitor.close();}
+      }
+      return lastFailure??reply('利用できる無料AIがありません。無料枠・通信状況を確認し、時間をおいて再実行してください。',previous);
+    }finally{busy=false;}
+  };
+  handle.stop=async()=>{activeAbort?.abort();await copilot.stop();};
+  return handle;
+}
 export async function startAiBridge(){
   if(process.env.KBC_AI_ENABLED!=='1')return undefined;
   const accounts=accountMap(process.env);
-  if(!accounts.size)throw Error('NoAiAccountsConfigured');
+  const external=externalConfig();
+  if(!accounts.size&&!Object.keys(external).length)throw Error('NoAiProvidersConfigured');
   const secret=randomBytes(32).toString('hex');
-  const run=createAiHandler(accounts);
+  const run=createAiHandler(accounts,{external});
   const server=createServer(async(req,res)=>{
     const authorization=req.headers.authorization??'',expected='Bearer '+secret;
     res.setHeader('content-type','application/json; charset=utf-8');
