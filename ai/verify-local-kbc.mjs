@@ -7,6 +7,7 @@ const chat=new LabChat(null,new Kbc(),'');
 chat.infer=async()=>assert.fail('The direct KBC path must never call an AI');
 const r=await chat.turn('おはよう！ にゃんまのlv50、のせいのう。みたい',{external:true,localDirect:true});
 assert.equal(r.intent,'kbc');assert.equal(r.apiRequests,0);assert.equal(r.kbcSearches,1);
+if(r.refs[0]?.status!=='ok')console.log(JSON.stringify({status:r.refs[0]?.status,candidates:r.refs[0]?.candidates,total:r.refs[0]?.total}));
 assert.equal(r.refs[0]?.status,'ok',r.refs[0]?.status);
 assert.match(r.refs[0].name,/にゃんま|ニャンマ/i);assert.equal(r.refs[0].level,50);
 const stats=statDisplay(r.refs[0]);assert.ok(stats.体力);assert.ok(stats.攻撃力);
