@@ -1,7 +1,7 @@
 name: Multi-provider AI verification
 on:
   push:
-    branches: [feature/ai-multi-provider, fix/ai-chat-intent, main]
+    branches: [feature/ai-multi-provider, fix/ai-chat-intent, fix/ai-empty-answer-kbc, main]
     paths:
       - .github/workflows/ai-multi-verify.yml
       - 'ai/**'
@@ -17,7 +17,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && (github.ref == 'refs/heads/feature/ai-multi-provider' || github.ref == 'refs/heads/fix/ai-chat-intent' || github.ref == 'refs/heads/main')
+    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && (github.ref == 'refs/heads/feature/ai-multi-provider' || github.ref == 'refs/heads/fix/ai-chat-intent' || github.ref == 'refs/heads/fix/ai-empty-answer-kbc' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -28,6 +28,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci --ignore-scripts
       - run: npm run smoke:ai
+      - name: Verify reported nickname and Lv against public KBC data (no AI credentials)
+        if: github.ref == 'refs/heads/fix/ai-empty-answer-kbc'
+        run: node ai/verify-local-kbc.mjs
       - run: cargo test --locked -p kbc-core ai::tests
       - run: npm run build
       - run: npm run smoke
