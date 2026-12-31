@@ -102,3 +102,37 @@ test('Cloudflare-only KBC query and level follow-up use Gemma and switch to GLM 
   assert.equal(follow.memory.lastRefs[0].level,50);
   assert.match(follow.text,/体力/);
 });
+
+test('casual feedback after a KBC turn gets zero tools, no KBC lookups, no stale reference payload',async()=>{
+  const requests=[];let lookups=0,n=0;
+  const handler=createAiHandler(accounts,{external:{cloudflare:external.cloudflare},kbc:{lookup:async(...args)=>{lookups++;return deterministicKbc.lookup(...args)}},readMemory:async()=>null,now:()=>100000+n*10000,log:()=>{},createClient:()=>assert.fail('no SDK'),fetchImpl:async(_,opts)=>{
+    const b=JSON.parse(opts.body);requests.push(b);n++;
+    if(n===1)return ok(null,call('kbc_unit',{query:'42',level:30,form:'s'}));
+    if(n===2)return ok('体力は3,000です。');
+    assert.equal(b.tools,undefined);
+    assert.match(b.messages[0].content,/今回はKBC検索を行わない/);
+    const p=JSON.parse(b.messages[1].content);
+    assert.deepEqual(p.lastKbcReferences,[]);
+    assert.deepEqual(p.kbcData,[]);
+    return ok('ごめん、質問を取り違えたみたい。');
+  }});
+  let r=await handler(msg('テストネコのステータス Lv30'));
+  assert.equal(lookups,1);
+  assert.equal(requests[0].model,CLOUD_MODELS[1].model);
+  for(const q of ['何言ってんの？','なんでキャラ検索したん？','そうじゃなくて、普通に話したい','じゃあLv50なら？']){
+    r=await handler(msg(q,{memory:r.memory}));
+    assert.match(r.text,/ごめん/);
+    assert.equal(lookups,1);
+    assert.equal(requests.at(-1).model,CLOUD_MODELS[0].model);
+  }
+  assert.equal(r.memory.lastRefs[0].id,42); // remembered, but not a permission to search
+});
+test('if an external model emits a stray tool call during chat, reject it without touching KBC',async()=>{
+  let requests=0,lookups=0;
+  const handler=createAiHandler(accounts,{external:{cloudflare:external.cloudflare},kbc:{lookup:async()=>{lookups++;return {status:'not_found'}}},readMemory:async()=>null,log:()=>{},createClient:()=>assert.fail('no SDK'),fetchImpl:async(_,opts)=>{
+    const b=JSON.parse(opts.body);assert.equal(b.tools,undefined);
+    requests++;return requests===1?ok(null,call('kbc_unit',{query:'42'})):ok('うん、もう一度話して。');
+  }});
+  assert.match((await handler(msg('何言ってんの？'))).text,/もう一度/);
+  assert.equal(lookups,0);assert.equal(requests,2);
+});

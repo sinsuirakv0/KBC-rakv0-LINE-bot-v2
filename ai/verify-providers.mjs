@@ -19,14 +19,18 @@ for(const spec of modelList){
       const d=statDisplay(target),reply=r.reply.replaceAll(',','');
       return r.refs.some(x=>x.status==='ok'&&x.id===0&&x.form==='f'&&x.level===30)&&reply.includes(d.体力.replaceAll(',',''))&&reply.includes(d.攻撃力.replaceAll(',',''))&&r.reply.includes('体力')&&r.reply.includes('攻撃力');
     }},
-    {id:'kbc_level',q:'じゃあLv50なら？',requireKbc:true,validate:r=>r.refs.some(x=>x.id===0&&x.form==='f'&&x.level===50)}
+    {id:'kbc_level',q:'じゃあLv50なら？',requireKbc:true,validate:r=>r.refs.some(x=>x.id===0&&x.form==='f'&&x.level===50)},
+    {id:'feedback_no_search',q:'何言ってんの？キャラ検索じゃなくて普通に返事して。',validate:r=>r.intent==='chat'&&r.kbcSearches===0&&r.refs.length===0&&r.apiRequests===1&&/[ぁ-んァ-ヶ一-龯]/.test(r.reply)},
+    {id:'daily_chat_no_search',q:'今日は体力がなくて疲れたよ。',validate:r=>r.intent==='chat'&&r.kbcSearches===0&&r.refs.length===0&&r.apiRequests===1&&/[ぁ-んァ-ヶ一-龯]/.test(r.reply)},
+    {id:'stale_level_no_search',q:'じゃあLv60なら？',validate:r=>r.intent==='chat'&&r.kbcSearches===0&&r.refs.length===0},
+    {id:'explicit_old_ref',q:'さっきのキャラの第1形態、Lv50の攻撃力をKBCで調べて。',validate:r=>r.intent==='kbc'&&r.refs.some(x=>x.status==='ok'&&x.id===0&&x.form==='f'&&x.level===50)}
   ];
   for(const c of checks){
     const started=Date.now();
     chat.infer=externalInference(spec,cfg[spec.provider],usage,{deadline:Date.now()+60000});
     try{
-      const r=await chat.turn(c.q,{external:true,displayName:'検証ユーザー',requireKbc:c.requireKbc??false});
-      const row={model:spec.model,test:c.id,passed:c.validate(r),question:c.q,reply:r.reply,inputTokens:r.inputTokens,outputTokens:r.outputTokens,apiRequests:r.apiRequests,elapsedMs:Date.now()-started,kbcRefs:r.refs.map(({id,name,form,level,status})=>({id,name,form,level,status}))};
+      const r=await chat.turn(c.q,{external:true,displayName:'検証ユーザー'});
+      const row={model:spec.model,test:c.id,passed:c.validate(r),question:c.q,reply:r.reply,inputTokens:r.inputTokens,outputTokens:r.outputTokens,apiRequests:r.apiRequests,elapsedMs:Date.now()-started,intent:r.intent,kbcSearches:r.kbcSearches,kbcRefs:r.refs.map(({id,name,form,level,status})=>({id,name,form,level,status}))};
       console.log(JSON.stringify(row));results.push(row);
     }catch(e){const row={model:spec.model,test:c.id,passed:false,error:/^(?:ProviderHttp\d{3}|ProviderLimit|UnknownTool|ToolLimit|EmptyProviderAnswer|InvalidToolArguments)$/.test(e?.code??'')?e.code:'LiveCheckFailed',elapsedMs:Date.now()-started};console.log(JSON.stringify(row));results.push(row);}
   }
