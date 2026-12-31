@@ -33,10 +33,12 @@ Rustの `ai_memory` はトークMID×送信者MIDを主キーとする。現在�
 
 2026-12-31: 512MBのNorthflank実コンテナで memory.current=351.8MB、inactive_file=102.9MB、実質使用量約248.9MB、OOM/OOM kill=0を確認。総使用量での55%判定を実質使用量に変更し、実行中85%の監視とAI子プロセス停止を追加。`ai_memory_guard` と `ai_usage` / `ai_failure` にメモリ実測値を記録する。実推論の最大使用量はLINEでの動作試験で確認する。
 
-## マルチプロバイダー（試験ブランチ）
-- Cloudflare Workers AI: GLM-4.7-Flash → Gemma 4 26B。Groq: Qwen3.8-27B → GPT-OSS 20B。通常会話はCloudflare、KBC・複雑な質問はGroq、複雑な管理者質問は本人のCopilotを優先する。失敗・枠不足時のみ別モデルへ。モデルの品質は実APIテスト結果から再調整する。
+## マルチプロバイダー（Cloudflare先行運用）
+- Cloudflare Workers AI: GLM-4.7-Flash → Gemma 4 26B。Groq: Qwen3.8-27B → GPT-OSS 20B。Cloudflare単独運用時は通常会話GLM、KBC・複雑な質問Gemmaを優先し、複雑な管理者質問は本人のCopilotを優先する。失敗・枠不足時のみ別モデルへ。Groqは未設定・実API未検証で保留。後日、無料契約と実APIを確認してから有効化する。
 - OCのコンテキスト取得・所属確認で検証したrank >= 2という情報をRustから内部ポートへ渡す。既存MID認証設定とのAND条件でCopilotを利用可能。一般メンバーは明示指定・失敗時のfallback・プロンプトによる指示でもSDKを起動しない。管理者の `!ai copilot 質問` は本人認証が必要。
-- `KBC_AI_EXTERNAL_FREE_ONLY=1` はCloudflare/Groqの実際のアカウントが無料プランであることをオペレーターが確認してから設定する。キーはNorthflankの専用Secret。Cloudflareは `KBC_AI_CF_ACCOUNT_ID` と `KBC_AI_CF_TOKEN`、Groqは `KBC_AI_GROQ_KEY`。未設定は無効。SDKの既存無料枠安全確認は維持。外部APIはネイティブfetchのみ、固定された公式URLとモデルID以外には送信しない。Cloudflareの日次8500 Neurons概算、Groqは対象モデルあたり日次85リクエスト・17万トークンで抑制。公式のアカウント全体利用量ではなくBot起動中の独自安全枠であり、再起動・他サービスの利用量に注意。一般メンバーは同一MIDごと25問答/日、8秒間隔。その他の有料モデルへのfallbackなし。
+- `KBC_AI_EXTERNAL_FREE_ONLY=1` は有効にする外部プロバイダーの実際のアカウントが無料プランであることをオペレーターが確認してから設定する。キーはNorthflankの専用Secret。Cloudflareは `KBC_AI_CF_ACCOUNT_ID` と `KBC_AI_CF_TOKEN`、Groqは `KBC_AI_GROQ_KEY`。未設定は無効。SDKの既存無料枠安全確認は維持。外部APIはネイティブfetchのみ、固定された公式URLとモデルID以外には送信しない。Cloudflareの日次8500 Neurons概算、Groqは対象モデルあたり日次85リクエスト・17万トークンで抑制。公式のアカウント全体利用量ではなくBot起動中の独自安全枠であり、再起動・他サービスの利用量に注意。一般メンバーは同一MIDごと25問答/日、8秒間隔。その他の有料モデルへのfallbackなし。
 - 共通のKBC・会話記憶処理と表示名を利用する。外部APIには自動取得した表示名、MID、メール、認証トークンの既知形式を送らない（会話本文に自ら記載した個人情報を完全検出するものではない）。OC全体のメッセージは渡さない。利用前にヘルプの外部送信注意を確認する。一般メンバーの応答なし・個別権限がない場合もCopilotへ切り替えない。
 - 外部AIの起動時メモリ閾値70%、実行時85%。既存Copilotの55%/85%は変更なし。最大3回のモデル候補、外部APIの1回の推論内は最大3 HTTPリクエスト・最大4KBC検索。KBC取得中も中断可能。失敗時は以前の記憶を保持。モデルごとの実測トークン、呼び出し回数、メモリピークのみをログに記録。
 - 試験 `npm run smoke:ai` と `Multi-provider AI verification`。実際のCloudflare/Groqは専用試験キーをActions Secretsに設定し、`live=true` を指定。公開済みKBC DBをその場でハッシュ検証し、架空の日本語メッセージ、記憶、実キャラID・形態・Lv・数値・Lv変更のテストを推論。LINE本番への送信や既存認証情報利用なし。
+
+2026-12-31: CloudflareのWorkers Free（1日10,000 Neurons）を確認。専用のテストキーを使った [実測Actions](https://github.com/sinsuirakv0/KBC-rakv0-LINE-bot-v2/actions/runs/52822318461) でGLM/Gemma各5項目（日本語、記憶、KBC、レベル追従）成功、合計12 API呼び出し・13,773入力/2,557出力・約182 Neurons。Cloudflareのみを本番で有効にする。Groqキーは未設定のまま。
