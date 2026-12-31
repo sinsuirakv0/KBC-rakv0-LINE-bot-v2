@@ -1,4 +1,4 @@
-﻿!ai 質問：KBC対応AIチャット（OC・BOT管理者限定）
-!ai status：当日のこの起動中のCredits・トークン使用量
+﻿!ai 質問：KBC対応AIチャット（OC）
+!ai status：当日のこの起動中のAI使用量
 !ai reset：このトークにおける自分のAI記憶を削除
-事前に本人のGitHub Copilot認証が必要です。
+Cloudflareなどの有効な外部AIへ質問と必要なAI会話履歴を送信します（現在はCloudflareのみ）。機密情報は入力しないでください。CopilotはBOT管理者で本人認証済みの方のみ。

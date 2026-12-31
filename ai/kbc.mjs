@@ -9,10 +9,10 @@ const labels={red:'赤い敵',floating:'浮いてる敵',black:'黒い敵',metal
 const tick=n=>Number.isFinite(n)?Math.round(n/30*1000)/1000:null;
 const fail=message=>{throw new Error(message);};
 
-async function get(path,limit=MAX){
+async function get(path,limit=MAX,signal){
   const u=new URL(path,BASE);
   if(u.origin!==BASE)fail('KBC固定オリジン以外は許可しません');
-  const res=await fetch(u,{redirect:'error',signal:AbortSignal.timeout(25000),headers:{accept:'application/json'}});
+  const res=await fetch(u,{redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(25000),...(signal?[signal]:[])]),headers:{accept:'application/json'}});
   if(!res.ok)fail('KBC HTTP '+res.status);
   const size=Number(res.headers.get('content-length')??0);
   if(size>limit)fail('KBC応答サイズ上限');
@@ -29,16 +29,17 @@ function validateRegistry(r,live){
   return r;
 }
 export class Kbc {
+  constructor({signal}={}){this.signal=signal;}
   registry=null;
   cache=new Map();
   async init(){
     if(this.registry)return this.registry;
     let live, liveError;
-    try{live=validateRegistry(JSON.parse(await get('/api/verified-db?op=registry',2*1024*1024)),true);}
+    try{live=validateRegistry(JSON.parse(await get('/api/verified-db?op=registry',2*1024*1024,this.signal)),true);}
     catch(e){liveError=e.message;}
     if(live){this.registry=live;this.mode='runtime';}
     else{
-      this.registry=validateRegistry(JSON.parse(await get('/data/verified/ready.json',128*1024)),false);
+      this.registry=validateRegistry(JSON.parse(await get('/data/verified/ready.json',128*1024,this.signal)),false);
       this.mode='bundled';
       this.fallbackReason=liveError;
     }
@@ -51,7 +52,7 @@ export class Kbc {
       const p=(async()=>{
         const [path,digest]=reg.assets[name];
         const fetchPath=this.mode==='runtime'?'/api/verified-db?revision='+reg.publicationRevision+'&file='+encodeURIComponent(path.split('/').at(-1)):path;
-        const bytes=await get(fetchPath);
+        const bytes=await get(fetchPath,MAX,this.signal);
         if(sha(bytes)!==digest)fail('KBCデータのSHA-256不一致');
         const data=JSON.parse(bytes);
         for(const field of ['buildId','gameVersion','revision'])if(data[field]!==reg[field])fail('KBCデータの世代不一致');

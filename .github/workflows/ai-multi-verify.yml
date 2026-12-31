@@ -1,0 +1,51 @@
+name: Multi-provider AI verification
+on:
+  push:
+    branches: [feature/ai-multi-provider, main]
+    paths:
+      - .github/workflows/ai-multi-verify.yml
+      - 'ai/**'
+      - 'crates/kbc-core/src/ai.rs'
+      - 'crates/kbc-core/src/oc/**'
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "Perform live tests with dedicated FREE provider secrets"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && (github.ref == 'refs/heads/feature/ai-multi-provider' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci --ignore-scripts
+      - run: npm run smoke:ai
+      - run: cargo test --locked -p kbc-core ai::tests
+      - run: npm run build
+      - run: npm run smoke
+      - run: npm run smoke:commands
+      - run: npm run smoke:oc
+  live:
+    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && github.ref == 'refs/heads/feature/ai-multi-provider' && github.event_name == 'workflow_dispatch' && inputs.live
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: node ai/verify-providers.mjs
+        env:
+          KBC_AI_EXTERNAL_FREE_ONLY: "1"
+          KBC_AI_CF_ACCOUNT_ID: ${{ secrets.KBC_AI_CF_ACCOUNT_ID }}
+          KBC_AI_CF_TOKEN: ${{ secrets.KBC_AI_CF_TOKEN }}
+          KBC_AI_GROQ_KEY: ${{ secrets.KBC_AI_GROQ_KEY }}
