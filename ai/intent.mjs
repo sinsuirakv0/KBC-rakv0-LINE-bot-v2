@@ -20,7 +20,7 @@ const fieldFollow=/^(?:(?:じゃあ|では|それなら|あと|次は|ちなみ�
 const specificSubjectField=/\S+(?:の|は|って|について)\s*(?:DPS|射程|再生産|攻撃頻度|攻撃発生|攻撃範囲|連続攻撃|第[1234一二三四]形態|KB|本能(?:玉)?)/i;
 const nonGameSubject=/(?:私|わたし|自分|俺|僕|人間|スマホ|パソコン|PC|AI|bot|回答|返答|返信|返事)(?:の|は|が|って)[^。！？?]{0,18}(?:体力|ステータス|性能|速度|レベル|特性|キャラ|コスト)/i;
 const meta=/(?:何(?:を)?言って|なに(?:を)?言って|意味(?:が)?(?:わから|分から|不明)|(?:返答|回答|返信|返事|発言|言い方|挙動|AI|bot)(?:が|は|を|について|の)?[^。！？?]{0,22}(?:おかし|変|間違|違う|なぜ|どうして|なんで|意味|理解|不自然)|(?:なんで|なぜ|どうして|何で)[^。！？?]{0,45}(?:検索|返答|回答|返信|返事)(?:した|する|して|なの|になっ))/i;
-const noLookup=/(?:検索|照会|調べ(?:る|て)?|KBC(?:の)?(?:データ|検索))[^。！？?]{0,12}(?:しない|せず|不要|なし|いらない|やめ|ないで|必要ない)|(?:日常会話|普通の会話|雑談)(?:だけ|して|で|にして|しよう)|(?:作って|名前を考え|創作|架空のキャラ|キャラ設定|KBCとは|KBCって何|にゃんこ(?:大戦争)?(?:とは|って何))/i;
+const noLookup=/(?:検索|照会|調べ(?:る|て)?|KBC(?:の)?(?:データ|検索))[^。！？?]{0,12}(?:しない|しなく|せず|不要|なし|いらない|やめ|ないで|必要ない|じゃなく|ではなく|じゃない|言ってない|頼んでない|聞いてない|求めてない)|(?:日常会話|普通の会話|雑談)(?:だけ|して|で|にして|しよう)|(?:作って|名前を考え|創作|架空のキャラ|キャラ設定|KBCとは|KBCって何|にゃんこ(?:大戦争)?(?:とは|って何))/i;
 
 export function classify(question,context={}){
   const q=String(question??'').normalize('NFKC').trim();
@@ -28,7 +28,8 @@ export function classify(question,context={}){
   const prior=validRefs(context?.lastRefs);
   const linked=oldRef.test(q)?prior:recent;
   const greeting=/^(?:おはよ[う〜ー]*|こんにちは|こんばんは|おやすみ|ありがと[う〜ー]*|了解|やあ|はい|うん|お疲れ(?:様|さま)?)[！!？?。〜ー\s]*$/u.test(q);
-  const reaction=meta.test(q)||noLookup.test(q)||(!game.test(q)&&nonGameSubject.test(q));
+  const correction=/(?:そうじゃな|それ(?:は)?違|違う(?:よ|って|ぞ)|そんなこと(?:聞|頼|言)|聞いてない|頼んでない|って言ってない|じゃないよね)/.test(q);
+  const reaction=meta.test(q)||noLookup.test(q)||correction||(!game.test(q)&&nonGameSubject.test(q));
   const complex=!reaction&&(/比較|考察|詳しく|計算|検証|根拠|分析|理由|なぜ|長所|短所|最適|戦略|どうして|どっち|差分/.test(q)||q.length>190);
   const hasLevel=new RegExp(levelToken,'i').test(q);
   const searchRequest=ask.test(q)||questionEnd.test(q);
@@ -47,7 +48,7 @@ export function classify(question,context={}){
     (namedUnit.test(q)&&ask.test(q))||namedCharacterQuery.test(q)||
     (game.test(q)&&character.test(q)&&ask.test(q))||
     (subjectField&&(searchRequest||detailEnd.test(q)))||
-    (idOrForm.test(q)&&(searchRequest||data&&detailEnd.test(q)))||
+    (idOrForm.test(q)&&(game.test(q)||stats.test(q))&&(searchRequest||data&&detailEnd.test(q)||hasLevel))||
     (game.test(q)&&/検索|調べて/.test(q)&&/\S.{2,}/.test(q));
   const kbc=explicitLookup.test(q)||(!reaction&&!greeting&&(levelFollow||dataFollow||concreteTarget));
   return {kbc,requireKbc:kbc,complex,greeting,levelFollow:kbc&&levelFollow,contextRefs:kbc&&(levelFollow||dataFollow)?linked:[]};
