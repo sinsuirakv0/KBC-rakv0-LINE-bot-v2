@@ -1,7 +1,7 @@
 // HTTP inference only. No SDK child, arbitrary endpoints, paid model fallback or provider-side actions.
 export const CLOUD_MODELS=[
-  {provider:'cloudflare',model:'@cf/zai-org/glm-4.7-flash',inRate:5500,outRate:36400},
-  {provider:'cloudflare',model:'@cf/google/gemma-4-26b-a4b-it',inRate:9091,outRate:27273}
+  {provider:'cloudflare',model:'@cf/zai-org/glm-4.7-flash',inRate:5500,outRate:36400,options:{chat_template_kwargs:{enable_thinking:false}}},
+  {provider:'cloudflare',model:'@cf/google/gemma-4-26b-a4b-it',inRate:9091,outRate:27273,options:{chat_template_kwargs:{enable_thinking:false}}}
 ];
 export const GROQ_MODELS=[
   {provider:'groq',model:'qwen/qwen3.8-27b',options:{reasoning_effort:'none'}},
@@ -52,7 +52,13 @@ export class ExternalUsage {
     if(!x||x.day!==d){x={day:d,calls:0,input:0,output:0,reservedTokens:0,neurons:0,unknown:0};this.entries.set(key,x);}
     return x;
   }
-  ready(spec){return (this.cooldowns.get(spec.provider+':'+spec.model)??0)<=this.now()&&(spec.provider!=='cloudflare'||this.get(spec).neurons<CRED_LIMIT)&&(spec.provider!=='groq'||(this.get(spec).calls<GROQ_CALL_LIMIT&&this.get(spec).reservedTokens<GROQ_TOKEN_LIMIT));}
+  blocked(spec){
+    if((this.cooldowns.get(spec.provider+':'+spec.model)??0)>this.now())return 'ProviderCooldown';
+    if(spec.provider==='cloudflare'&&this.get(spec).neurons>=CRED_LIMIT)return 'ProviderLimit';
+    if(spec.provider==='groq'&&(this.get(spec).calls>=GROQ_CALL_LIMIT||this.get(spec).reservedTokens>=GROQ_TOKEN_LIMIT))return 'ProviderLimit';
+    return null;
+  }
+  ready(spec){return this.blocked(spec)===null;}
   reserve(spec,inputEstimate,maxOutput){
     if(!this.ready(spec))throw failure('ProviderLimit');
     const x=this.get(spec),tokens=inputEstimate+maxOutput,neurons=spec.provider==='cloudflare'?estimateNeuron(spec,inputEstimate,maxOutput):0;
@@ -95,7 +101,9 @@ export function externalInference(spec,config,usage,{fetchImpl=fetch,signal,dead
     // At most 3 requests / 4 application lookups. No parallel network search, no model-side side effects.
     for(let pass=0;pass<3;pass++){
       if(signal?.aborted||Date.now()>=deadline)throw failure('ProviderTimeout');
-      const maxOutput=tools.length?768:512;
+      // Cloudflare reasoning tokens may count toward the completion limit. Disable
+      // thinking for both supported templates, and leave enough room for actual Japanese answers.
+      const maxOutput=spec.provider==='cloudflare'?(tools.length?1280:1024):(tools.length?768:512);
       const body={model:spec.model,messages,stream:false,temperature:0.3,max_tokens:maxOutput,...spec.options};
       if(definitions.length&&pass<2)body.tools=definitions;
       // Bytes are a conservative estimate when no tokenizer is installed; leave room for chat framing.
@@ -103,7 +111,7 @@ export function externalInference(spec,config,usage,{fetchImpl=fetch,signal,dead
       const settle=usage.reserve(spec,size(body)+128,maxOutput);
       let response;
       try{
-        response=await fetchImpl(config.endpoint,{method:'POST',redirect:'error',headers:{authorization:'Bearer '+config.key,'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.any([AbortSignal.timeout(Math.min(16000,Math.max(1,deadline-Date.now()))),...(signal?[signal]:[])])});
+        response=await fetchImpl(config.endpoint,{method:'POST',redirect:'error',headers:{authorization:'Bearer '+config.key,'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.any([AbortSignal.timeout(Math.min(20000,Math.max(1,deadline-Date.now()))),...(signal?[signal]:[])])});
         apiRequests++;
         if(!response.ok){usage.cool(spec,response.status,response.headers.get('retry-after'));await response.body?.cancel();throw failure('ProviderHttp'+response.status);}
         const data=await boundedJson(response);
@@ -134,9 +142,15 @@ export function externalInference(spec,config,usage,{fetchImpl=fetch,signal,dead
         }
         // Never expose any chain-of-thought fields.
         const reply=typeof msg.content==='string'?msg.content.replace(/<think>[\s\S]*?<\/think>/gi,'').trim():'';
-        if(!reply||/<think>/i.test(reply))throw failure('EmptyProviderAnswer');
+        if(!reply||/<think>|<\/think>|<\|channel>|<channel\|>/i.test(reply)){
+          const finishReason=data.choices[0].finish_reason;
+          const err=failure('EmptyProviderAnswer');
+          err.finishReason=['stop','length','tool_calls','content_filter'].includes(finishReason)?finishReason:'unknown';
+          err.outputTokens=validCount(o)?o:null;
+          throw err;
+        }
         return {reply:cap(stripPrivate(reply),1000),model:spec.model,provider:spec.provider,credits:0,creditsStatus:'not-applicable',inputTokens:measured?totalInput:null,outputTokens:measured?totalOutput:null,apiRequests,elapsedMs:Date.now()-started};
-      }catch(e){settle(null);throw e;}
+      }catch(e){settle(null);if(e?.name==='TimeoutError'||e?.name==='AbortError')throw failure('ProviderTimeout');if(e instanceof TypeError&&!e.code)throw failure('ProviderNetwork');throw e;}
     }
     throw failure('ToolLimit');
   };
