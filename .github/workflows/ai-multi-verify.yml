@@ -1,7 +1,7 @@
 name: Multi-provider AI verification
 on:
   push:
-    branches: [feature/ai-multi-provider, main]
+    branches: [feature/ai-multi-provider, fix/ai-chat-intent, main]
     paths:
       - .github/workflows/ai-multi-verify.yml
       - 'ai/**'
@@ -17,7 +17,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && (github.ref == 'refs/heads/feature/ai-multi-provider' || github.ref == 'refs/heads/main')
+    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && (github.ref == 'refs/heads/feature/ai-multi-provider' || github.ref == 'refs/heads/fix/ai-chat-intent' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -34,7 +34,7 @@ jobs:
       - run: npm run smoke:commands
       - run: npm run smoke:oc
   live:
-    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && github.ref == 'refs/heads/feature/ai-multi-provider' && github.event_name == 'workflow_dispatch' && inputs.live
+    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && (github.ref == 'refs/heads/feature/ai-multi-provider' || github.ref == 'refs/heads/fix/ai-chat-intent') && github.event_name == 'workflow_dispatch' && inputs.live
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
