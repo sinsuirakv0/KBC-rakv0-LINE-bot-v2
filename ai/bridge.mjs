@@ -95,6 +95,18 @@ function createCopilotHandler(accounts,{createClient=(opts)=>new CopilotClient(o
   handle.stop=async()=>{try{await activeClient?.stop();}catch{}};
   return handle;
 }
+const knownExternalError=e=>/^(?:Provider(?:Http\d{3}|Limit|Cooldown|Timeout|Network|ContextLimit|ResponseLimit)|ToolLimit|UnknownTool|InvalidToolArguments|InvalidProviderResponse|EmptyProviderAnswer|KbcGroundingMissing)$/.test(e?.code??'')?e.code:'ExternalUnavailable';
+function externalFailureMessage(codes){
+  if(codes.includes('EmptyProviderAnswer'))return 'AIから回答本文を受け取れませんでした。時間をおいて、もう一度質問してください。';
+  if(codes.includes('KbcGroundingMissing'))return 'AIがKBCデータを確認できなかったため、推測で回答しませんでした。キャラ名・ID・レベルを指定してください。';
+  if(codes.includes('ProviderTimeout')||codes.includes('ProviderNetwork'))return 'AIへの通信がタイムアウトまたは失敗しました。時間をおいて再実行してください。';
+  if(codes.includes('ProviderContextLimit'))return 'AIに送る会話情報の上限に達しました。質問を短くして再実行してください。';
+  if(codes.some(c=>/^ProviderHttp(?:401|403|404)$/.test(c)))return 'AIサービスの認証またはモデル設定に問題があります。Bot管理者へご確認ください。';
+  if(codes.includes('ProviderLimit'))return 'Botの外部AI利用上限に達しました。UTC日付の更新後に再実行してください。';
+  if(codes.includes('ProviderHttp429')||codes.includes('ProviderCooldown'))return 'AIサービスが一時的に利用制限中です。時間をおいて再実行してください。';
+  return 'AIから有効な回答を受け取れませんでした。時間をおいて再実行してください。';
+}
+
 export function createAiHandler(accounts,options={}){
   const {external={},fetchImpl=fetch,kbc,readMemory=readCgroupMemory,log=v=>console.log(JSON.stringify(v)),nowDay=quotaDay,now=Date.now,memoryPollMs=500}=options;
   const copilot=createCopilotHandler(accounts,options);
@@ -134,7 +146,31 @@ export function createAiHandler(accounts,options={}){
     busy=true;
     const deadline=Date.now()+70000;
     let lastFailure,attempts=0;
+    const failures=[];
     try{
+      // A clearly specified single character and level with a basic-stat request
+      // already has an authoritative local answer. No model call or quota needed.
+      // Forced Copilot requests still follow the authorized Copilot path.
+      if(!forced&&intent.directUnit){
+        const initial=await readMemory();
+        if(exceedsMemory(initial,0.70)){
+          log({kind:'ai_memory_guard',phase:'kbc-local-start',limitRatio:0.70,...memoryLog(initial)});
+          return reply('Botの実質メモリ負荷が高いためKBC取得を見送りました。',previous);
+        }
+        const controller=new AbortController();activeAbort=controller;
+        const monitor=watchAiMemory({read:readMemory,initial,intervalMs:memoryPollMs,onPressure:async m=>{controller.abort();log({kind:'ai_memory_guard',phase:'kbc-local-running',limitRatio:AI_STOP_RATIO,...memoryLog(m)});}});
+        try{
+          const chat=new LabChat(null,kbc??new Kbc({signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)])}),'');
+          loadMemory(chat,previous);
+          const result=await chat.turn(stripPrivate(actual),{displayName:cap(input.displayName,64),external:true,localDirect:true});
+          await monitor.sample();
+          if(monitor.pressure)return reply('KBC取得中のメモリ負荷上昇により停止しました。',previous);
+          log({kind:'ai_usage',intent:result.intent,kbcSearches:result.kbcSearches,provider:'local',model:'kbc-local',credits:0,inputTokens:0,outputTokens:0,apiRequests:0,contextBytes:result.contextBytes,memoryStart:memoryLog(initial),memoryPeakWorkingSetMB:monitor.peakMB});
+          return {...reply(result.reply,saveMemory(chat)),success:true};
+        }catch{
+          return reply('KBCデータの取得に失敗しました。時間をおいて再実行してください。',previous);
+        }finally{controller.abort();activeAbort=undefined;await monitor.close();}
+      }
       for(const spec of order){
         // Never spend all the time on fallback retries; each attempt is accounted for.
         if(Date.now()>=deadline||attempts>=3)break;
@@ -147,7 +183,7 @@ export function createAiHandler(accounts,options={}){
           if(result.success||forced||order.length===1)return result;
           lastFailure=result;continue;
         }
-        if(!usage.ready(spec))continue;
+        const blocked=usage.blocked(spec);if(blocked){failures.push(blocked);continue;}
         const initial=await readMemory();
         if(exceedsMemory(initial,0.70)){
           log({kind:'ai_memory_guard',phase:'external-start',provider:spec.provider,limitRatio:0.70,...memoryLog(initial)});
@@ -169,11 +205,13 @@ export function createAiHandler(accounts,options={}){
           return {...reply(result.reply,saveMemory(chat)),success:true};
         }catch(e){
           // Do not log exceptions, text, headers or raw responses.
-          log({kind:'ai_failure',provider:spec.provider,model:spec.model,code:monitor.pressure?'AiMemoryPressure':/^(?:Provider(?:Http\d{3}|Limit|Timeout|ContextLimit|ResponseLimit)|ToolLimit|UnknownTool|InvalidToolArguments|EmptyProviderAnswer)$/.test(e?.code??'')?e.code:'ExternalUnavailable',memoryPeakWorkingSetMB:monitor.peakMB});
+          const code=monitor.pressure?'AiMemoryPressure':knownExternalError(e);
+          failures.push(code);
+          log({kind:'ai_failure',provider:spec.provider,model:spec.model,intent:intent.kbc?'kbc':'chat',code,...(code==='EmptyProviderAnswer'?{finishReason:e.finishReason,outputTokens:e.outputTokens}:{}),memoryPeakWorkingSetMB:monitor.peakMB});
           if(monitor.pressure)return reply('AI処理中のメモリ負荷上昇により停止しました。',previous);
         }finally{controller.abort();activeAbort=undefined;await monitor.close();}
       }
-      return lastFailure??reply('利用できる無料AIがありません。無料枠・通信状況を確認し、時間をおいて再実行してください。',previous);
+      return failures.length?reply(externalFailureMessage(failures),previous):lastFailure??reply('AIを起動できませんでした。Botの状態を確認して再実行してください。',previous);
     }finally{busy=false;}
   };
   handle.stop=async()=>{activeAbort?.abort();await copilot.stop();};
