@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CopilotClient} from '@github/copilot-sdk';
 import {LabChat} from './chat.mjs';
-import {classify,providerOrder,externalConfig,ExternalUsage,externalInference,stripPrivate} from './providers.mjs';
+import {classify,providerOrder,externalConfig,ExternalUsage,externalInference,stripPrivate,selectKbcCandidate} from './providers.mjs';
 import {Kbc} from './kbc.mjs';
 import {loadMemory,saveMemory} from './memory.mjs';
 import {AI_START_RATIO, AI_STOP_RATIO, exceedsMemory, memoryLog, readCgroupMemory, watchAiMemory} from './resource-guard.mjs';
@@ -162,10 +162,21 @@ export function createAiHandler(accounts,options={}){
         try{
           const chat=new LabChat(null,kbc??new Kbc({signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)])}),'');
           loadMemory(chat,previous);
-          const result=await chat.turn(stripPrivate(actual),{displayName:cap(input.displayName,64),external:true,localDirect:true});
+          const choose=async(question,candidates)=>{
+            const spec=order.find(s=>s.provider!=='copilot'&&usage.ready(s));
+            if(!spec||controller.signal.aborted)return null;
+            // One tiny request, no tools, no SDK fallback, and all daily budgets enforced.
+            const infer=externalInference(spec,external[spec.provider],usage,{fetchImpl,signal:controller.signal,deadline:Math.min(deadline,Date.now()+15000),completionLimit:128});
+            try{return await selectKbcCandidate(question,candidates,infer);}
+            catch(e){
+              log({kind:'ai_candidate_failure',provider:spec.provider,model:spec.model,code:knownExternalError(e)});
+              return {id:null,model:spec.model,inputTokens:null,outputTokens:null,apiRequests:null};
+            }
+          };
+          const result=await chat.turn(stripPrivate(actual),{displayName:cap(input.displayName,64),external:true,localDirect:true,selectCandidate:choose});
           await monitor.sample();
           if(monitor.pressure)return reply('KBC取得中のメモリ負荷上昇により停止しました。',previous);
-          log({kind:'ai_usage',intent:result.intent,kbcSearches:result.kbcSearches,provider:'local',model:'kbc-local',credits:0,inputTokens:0,outputTokens:0,apiRequests:0,contextBytes:result.contextBytes,memoryStart:memoryLog(initial),memoryPeakWorkingSetMB:monitor.peakMB});
+          log({kind:'ai_usage',intent:result.intent,kbcSearches:result.kbcSearches,provider:'local',model:'kbc-local',credits:0,inputTokens:result.inputTokens,outputTokens:result.outputTokens,apiRequests:result.apiRequests,selection:result.selection,contextBytes:result.contextBytes,memoryStart:memoryLog(initial),memoryPeakWorkingSetMB:monitor.peakMB});
           return {...reply(result.reply,saveMemory(chat)),success:true};
         }catch{
           return reply('KBCデータの取得に失敗しました。時間をおいて再実行してください。',previous);
