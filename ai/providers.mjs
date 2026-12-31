@@ -22,15 +22,7 @@ export function externalConfig(env=process.env){
     result.groq={endpoint:'https://api.groq.com/openai/v1/chat/completions',key:env.KBC_AI_GROQ_KEY};
   return result;
 }
-export function classify(question,lastRefs=[]){
-  const q=String(question).normalize('NFKC');
-  const kbc=/\/unit\b|にゃんこ|KBC|キャラ|ステータス|能力値|体力|攻撃力|DPS|射程|コスト|再生産|攻撃頻度|攻撃発生|第[1234一二三四]形態|敵キャラ|ステージ|本能|妨害|特性|KB|\bLv\.?\s*\d|レベル\s*\d|ID\s*\d/i.test(q)
-    || (lastRefs.length>0&&/それ|そっち|その|さっき|じゃあ|では|比較|強い|弱い|性能|どっち/.test(q));
-  const complex=/比較|考察|詳しく|計算|検証|根拠|分析|理由|なぜ|長所|短所|最適|戦略|どうして|どっち|差分/.test(q)||q.length>190;
-  const greeting=/^(?:おはよ[う〜ー]*|こんにちは|こんばんは|おやすみ|ありがと[う〜ー]*|了解|やあ|はい|うん|お疲れ(?:様|さま)?)[！!？?。〜ー\s]*$/u.test(q);
-  const requireKbc=kbc&&!/作って|名前を考え|創作|KBCとは|KBCって何|にゃんこ(?:大戦争)?(?:とは|って何)/i.test(q);
-  return {kbc,complex,greeting,requireKbc};
-}
+export {classify} from './intent.mjs';
 // No model call for routing; both alternatives can use the same context and KBC tools.
 export function providerOrder(intent,{copilot=false,external={},forceProvider=null}={}){
   const cloud=external.cloudflare?CLOUD_MODELS:[];
