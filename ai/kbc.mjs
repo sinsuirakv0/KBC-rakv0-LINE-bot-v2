@@ -5,6 +5,9 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 const hashPattern=/^[a-f0-9]{64}$/;
 const revPattern=/^[a-f0-9]{40}$/;
 const normalize=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).trim();
+// A documented nickname may overlap a seasonal variant. Resolve only the exact
+// common nickname and verify the canonical unit against the published DB.
+const preferredNickname=new Map([['にゃんま',{id:44,baseName:'鬼にゃんま'}]]);
 const labels={red:'赤い敵',floating:'浮いてる敵',black:'黒い敵',metal:'メタル',angel:'天使',alien:'エイリアン',zombie:'ゾンビ',relic:'古代種',white:'属性を持たない敵',witch:'魔女',eva:'使徒',aku:'悪魔',base:'敵城'};
 const tick=n=>Number.isFinite(n)?Math.round(n/30*1000)/1000:null;
 const fail=message=>{throw new Error(message);};
@@ -82,6 +85,11 @@ export class Kbc {
         matches=units.filter(u=>u.forms.some(f=>normalize(f.name)===query));
         if(!matches.length)matches=units.filter(u=>(u.aliases??[]).some(a=>normalize(a)===query));
         if(!matches.length)matches=units.filter(u=>[...u.forms.map(f=>f.name),...(u.aliases??[])].some(n=>normalize(n).includes(query)));
+      }
+      if(matches.length>1){
+        const preferred=preferredNickname.get(query);
+        const canonical=preferred&&matches.find(u=>u.id===preferred.id&&u.forms.some(f=>normalize(f.name)===normalize(preferred.baseName)));
+        if(canonical)matches=[canonical];
       }
       if(matches.length!==1)return {kind,query:args.query,source:origin,status:matches.length?'ambiguous':'not_found',total:matches.length,candidates:matches.slice(0,8).map(u=>({id:u.id,names:u.forms.map(f=>f.name)}))};
       const u=matches[0];const f=form==='auto'?(u.forms.find(f=>normalize(f.name)===query)??u.forms.at(-1)):form==='last'?u.forms.at(-1):u.forms.find(f=>f.code===form);
