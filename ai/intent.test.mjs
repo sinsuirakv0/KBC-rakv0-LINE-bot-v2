@@ -38,3 +38,17 @@ test('直前の成功した検索のみ短い追加質問の対象にする',()=
   assert.equal(r.kbc,true);assert.equal(r.contextRefs[0].id,0);
   assert.equal(classify('何言ってるの？',active).complex,false);
 });
+
+test('挨拶・ひらがな・途中の句読点を含むレベル指定は正しい名前で検索する',()=>{
+  for(const q of ['おはよう！ にゃんまのlv50、のせいのう。みたい','にゃんまのＬｖ５０ の性能を見たい','こんにちは、にゃんまレベル50 すてーたす','にゃんまLv50 能力値']){
+    const r=classify(q);
+    assert.equal(r.kbc,true,q);
+    assert.deepEqual({query:r.directUnit.query,level:r.directUnit.level,form:r.directUnit.form},{query:'にゃんま',level:50,form:'auto'},q);
+  }
+  assert.equal(classify('にゃんまLv50 攻撃力').kbc,true);
+  assert.equal(classify('にゃんまLv50 攻撃力').directUnit,null);
+  for(const q of ['おはよう！ 体力がない','自分のLv50の性能みたい','ゲームのレベル50になったよ','スマホの性能を教えて','AIのLv50の性能を見たい','にゃんまのLv50の性能なんて聞いてない','にゃんまのLv50の性能を検索しないで','今日レベル50だけど体力ない']){
+    assert.equal(classify(q,active).kbc,false,q);
+    assert.equal(classify(q,active).directUnit,null,q);
+  }
+});
