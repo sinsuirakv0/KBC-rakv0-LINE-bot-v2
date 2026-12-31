@@ -1,9 +1,12 @@
 name: Multi-provider AI verification
 on:
   push:
-    branches: [feature/ai-multi-provider]
+    branches: [feature/ai-multi-provider, main]
     paths:
       - .github/workflows/ai-multi-verify.yml
+      - 'ai/**'
+      - 'crates/kbc-core/src/ai.rs'
+      - 'crates/kbc-core/src/oc/**'
   workflow_dispatch:
     inputs:
       live:
@@ -14,7 +17,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && github.ref == 'refs/heads/feature/ai-multi-provider'
+    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && (github.ref == 'refs/heads/feature/ai-multi-provider' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
