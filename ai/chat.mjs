@@ -80,7 +80,7 @@ export class LabChat{
     this.memory=cap(r.reply,600);this.compressionCount++;
     return r;
   }
-  async turn(raw,{forced=[],record=true,displayName='',external=false,localDirect=false}={}){
+  async turn(raw,{forced=[],record=true,displayName='',external=false,localDirect=false,selectCandidate}={}){
     const question=safeInput(raw);
     if(!question)throw Error('空の質問');
     const intent=classify(question,this);
@@ -88,7 +88,7 @@ export class LabChat{
     if(localDirect&&!direct)throw Error('InvalidLocalKbcRequest');
     const requireKbc=forced.length>0||intent.requireKbc;
     const compression=await this.compact({local:!!direct});
-    const refs=[];let searches=0;
+    const refs=[];let searches=0,selection=null;
     const frames=wantsFrames(question);
     const lookup=async(kind,args)=>{
       if(!requireKbc)return {status:'disabled',message:'今回の質問では検索しません。'};
@@ -98,7 +98,23 @@ export class LabChat{
     };
     // Explicit lookup and simple level follow-up are resolved without relying on model tool choice.
     for(const item of forced)await lookup(item.kind??'unit',item);
-    if(direct)await lookup('unit',{query:direct.query,level:direct.level,form:direct.form});
+    if(direct){
+      await lookup('unit',{query:direct.query,level:direct.level,form:direct.form});
+      const initial=refs[0],candidates=initial?.candidates;
+      if(initial?.status==='ambiguous'&&selectCandidate&&Array.isArray(candidates)&&initial.total===candidates.length&&candidates.length>=2&&candidates.length<=8){
+        try{selection=await selectCandidate(question,candidates);}catch{}
+        const chosen=Number.isSafeInteger(selection?.id)?candidates.find(c=>c.id===selection.id):null;
+        if(chosen){
+          // The model can select only an existing ID. Determine a requested exact
+          // form locally, and retrieve all numerical values from KBC again.
+          const norm=v=>String(v??'').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).trim();
+          const exact=chosen.forms?.find(f=>norm(f.name)===norm(direct.query)&&['f','c','s','u'].includes(f.code));
+          await lookup('unit',{query:String(chosen.id),level:direct.level,form:direct.form==='auto'?(exact?.code??'auto'):direct.form});
+          const resolved=refs.pop();
+          if(resolved?.status==='ok'||resolved?.status==='invalid_level'||resolved?.status==='invalid_form')refs[0]=resolved;
+        }
+      }
+    }
     const level=question.normalize('NFKC').match(/(?:lv[. ]*|レベル\s*)(\d{1,3})/i);
     const simpleFollow=level&&intent.levelFollow;
     if(!forced.length&&!direct&&simpleFollow)for(const r of intent.contextRefs.filter(r=>r.kind==='unit').slice(0,4))await lookup('unit',{query:String(r.id),form:r.form,level:Number(level[1])});
@@ -110,7 +126,7 @@ export class LabChat{
     const recalled=recall(question,this.archive);
     this.displayName=cap(displayName,64);
     const payload={speaker:external?'利用者':this.displayName,memory:this.memory,relatedPast:recalled,recentHistory:history,lastKbcReferences:intent.contextRefs.map(r=>({kind:r.kind,id:r.id,name:r.name,form:r.form,level:r.level,status:r.status})),question,kbcData:refs.map(r=>modelKbc(r,frames))};
-    const response=direct?{reply:'',model:'kbc-local',provider:'local',credits:0,creditsStatus:'not-applicable',inputTokens:0,outputTokens:0,apiRequests:0,elapsedMs:0}:await this.infer(JSON.stringify(payload),requireKbc?promptSystem:conversationSystem,tools);
+    const response=direct?{reply:'',model:'kbc-local',provider:'local',credits:0,creditsStatus:'not-applicable',inputTokens:selection?selection.inputTokens:0,outputTokens:selection?selection.outputTokens:0,apiRequests:selection?selection.apiRequests:0,elapsedMs:0}:await this.infer(JSON.stringify(payload),requireKbc?promptSystem:conversationSystem,tools);
     if(requireKbc&&!refs.length)throw Object.assign(Error('KbcGroundingMissing'),{code:'KbcGroundingMissing'});
     const totalCredits=response.credits+(compression?.credits??0);
     // This is application-side memory; fresh SDK session each turn prevents unbounded hidden history.
@@ -125,6 +141,6 @@ export class LabChat{
       if(retrieved.length)this.lastRefs=retrieved;
       this.turns.push({question,reply,formattedStatus:status!=null,references:refs.map(r=>({kind:r.kind,status:r.status,id:r.id,name:r.name,form:r.form,level:r.level,version:r.source?.version,表示項目:r.stats&&Object.fromEntries(Object.entries(statDisplay(r)).filter(([k])=>['体力','攻撃力','DPS','射程','射程/城感知'].includes(k)))}))});
     }
-    return {...response,reply,question,refs,intent:requireKbc?'kbc':'chat',kbcSearches:searches,formattedStatus:status!=null,compression:compression?{credits:compression.credits,elapsedMs:compression.elapsedMs,model:compression.model,inputTokens:compression.inputTokens,outputTokens:compression.outputTokens}:null,totalCredits,cumulativeCredits:this.spend,recentMessages:history.length*2,contextBytes:bytes(payload),summaryChars:this.memory.length,archiveEntries:this.archive.length,recalledEntries:recalled.length};
+    return {...response,reply,question,refs,selection:selection?{model:selection.model,selected:Number.isSafeInteger(selection.id)}:null,intent:requireKbc?'kbc':'chat',kbcSearches:searches,formattedStatus:status!=null,compression:compression?{credits:compression.credits,elapsedMs:compression.elapsedMs,model:compression.model,inputTokens:compression.inputTokens,outputTokens:compression.outputTokens}:null,totalCredits,cumulativeCredits:this.spend,recentMessages:history.length*2,contextBytes:bytes(payload),summaryChars:this.memory.length,archiveEntries:this.archive.length,recalledEntries:recalled.length};
   }
 }
