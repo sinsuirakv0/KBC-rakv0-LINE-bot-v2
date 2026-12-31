@@ -37,3 +37,23 @@ test('Copilot事前検査の処理段階を識別し、無料枠を確認でき�
   }
   assert.deepEqual(await new LabChat(metadataClient(),null,'/tmp').preflight(),freeQuota);
 });
+
+test('shared LabChat/Copilot path never exposes KBC tools during feedback, but permits later explicit lookup',async()=>{
+  const queries=[],requests=[];
+  const chat=new LabChat(null,{lookup:async(kind,args)=>{queries.push({kind,...args});return {kind,status:'ok',id:42,name:'試験ネコ',form:'s',level:args.level??30,stats:{hp:3000},source:{version:'fixture'}};}},'');
+  chat.infer=async(prompt,system,tools)=>{
+    const p=JSON.parse(prompt);requests.push({p,system,count:tools.length});
+    if(p.question.includes('さっきのキャラ'))await tools.find(t=>t.name==='kbc_unit').handler({query:'42',form:'s',level:50});
+    return {reply:'了解しました。',credits:0.001,model:'fixture'};
+  };
+  await chat.turn('/unit 42 lv30 s');
+  assert.equal(queries.length,1);
+  const feedback=await chat.turn('なんでキャラ検索したん？');
+  assert.equal(feedback.intent,'chat'); assert.equal(feedback.kbcSearches,0);
+  assert.equal(requests.at(-1).count,0);assert.deepEqual(requests.at(-1).p.lastKbcReferences,[]);
+  await chat.turn('じゃあLv50なら？');
+  assert.equal(queries.length,1);assert.equal(requests.at(-1).count,0);
+  const result=await chat.turn('さっきのキャラのLv50の体力を教えて');
+  assert.equal(requests.at(-1).count,3);assert.equal(queries.length,2);
+  assert.equal(result.refs[0].level,50);assert.equal(result.intent,'kbc');
+});
