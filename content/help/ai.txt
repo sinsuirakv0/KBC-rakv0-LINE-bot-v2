@@ -1,4 +1,4 @@
 ﻿!ai 質問：KBC対応AIチャット（OC）
 !ai status：当日のこの起動中のAI使用量
 !ai reset：このトークにおける自分のAI記憶を削除
-Cloudflare・Groqへ質問と必要なAI会話履歴を送信します。機密情報は入力しないでください。CopilotはBOT管理者で本人認証済みの方のみ。
+Cloudflareなどの有効な外部AIへ質問と必要なAI会話履歴を送信します（現在はCloudflareのみ）。機密情報は入力しないでください。CopilotはBOT管理者で本人認証済みの方のみ。
