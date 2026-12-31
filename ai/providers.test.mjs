@@ -189,3 +189,37 @@ test('unexpected thought-channel markers in model content never appear in an ans
     await assert.rejects(infer('{}','system'),/EmptyProviderAnswer/);
   }
 });
+
+test('ambiguous unit request asks one tiny AI selection question, then only KBC provides numerical values',async()=>{
+  let requests=0;const lookups=[],logs=[];
+  const candidates=[{id:42,names:['試験形態','対象キャラ'],forms:[{code:'f',name:'試験形態'},{code:'c',name:'対象キャラ'}]},{id:43,names:['対象キャラ'],forms:[{code:'f',name:'対象キャラ'}]}];
+  const handler=createAiHandler(accounts,{external:{cloudflare:external.cloudflare},kbc:{lookup:async(kind,args)=>{
+    lookups.push({kind,...args});
+    if(args.query==='対象キャラ')return {kind,status:'ambiguous',total:2,candidates};
+    assert.equal(args.query,'42');assert.equal(args.form,'c');assert.equal(args.level,50);
+    return {...await deterministicKbc.lookup(kind,args),name:'対象キャラ',form:'c',formNumber:2};
+  }},readMemory:async()=>null,log:x=>logs.push(x),fetchImpl:async(_,opts)=>{
+    requests++;const b=JSON.parse(opts.body),payload=JSON.parse(b.messages[1].content);
+    assert.equal(b.max_tokens,128);assert.equal(b.tools,undefined);
+    assert.deepEqual(Object.keys(payload),['question','candidates']);assert.equal(payload.candidates.length,2);
+    assert.doesNotMatch(opts.body,/非送信名前|PRIVATE_HISTORY/);
+    return ok('{"id":42}');
+  }});
+  const r=await handler(msg('対象キャラLv50の性能',{memory:{turns:[{question:'PRIVATE_HISTORY',reply:'secret fixture'}]}}));
+  assert.match(r.text,/第2形態・Lv50/);assert.match(r.text,/体力：5,000/);
+  assert.equal(requests,1);assert.equal(lookups.length,2);assert.equal(r.memory.lastRefs[0].id,42);
+  assert.equal(logs.at(-1).selection.selected,true);assert.equal(logs.at(-1).apiRequests,1);
+});
+test('candidate selection rejects unknown IDs, unstructured text, null, empty or timed-out answers and does not guess',async()=>{
+  for(const answer of ['{"id":9999}','{"id":null}','{"id":42,"hp":123}','ID42','',null]){
+    let lookups=0,requests=0;
+    const handler=createAiHandler(accounts,{external:{cloudflare:external.cloudflare},kbc:{lookup:async()=>{lookups++;return {kind:'unit',status:'ambiguous',total:2,candidates:[{id:42,names:['候補A']},{id:43,names:['候補B']}]}}},readMemory:async()=>null,log:()=>{},createClient:()=>assert.fail('no SDK'),fetchImpl:async()=>{requests++;if(answer===null)throw new DOMException('fixture','TimeoutError');return ok(answer)}});
+    const r=await handler(msg('候補キャラLv50の性能'));
+    assert.match(r.text,/複数候補/);assert.doesNotMatch(r.text,/体力：|9999/);
+    assert.equal(lookups,1);assert.equal(requests,1);
+  }
+});
+test('large or incomplete candidate set bypasses AI and asks the user to narrow the query',async()=>{
+  const handler=createAiHandler(accounts,{external:{cloudflare:external.cloudflare},kbc:{lookup:async()=>({kind:'unit',status:'ambiguous',total:20,candidates:Array.from({length:8},(_,id)=>({id,names:['候補'+id]}))})},readMemory:async()=>null,log:()=>{},fetchImpl:async()=>assert.fail('must not select from truncated candidates')});
+  assert.match((await handler(msg('候補キャラLv50の性能'))).text,/複数候補/);
+});
