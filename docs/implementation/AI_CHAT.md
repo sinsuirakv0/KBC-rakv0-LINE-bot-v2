@@ -42,3 +42,8 @@ Rustの `ai_memory` はトークMID×送信者MIDを主キーとする。現在�
 - 試験 `npm run smoke:ai` と `Multi-provider AI verification`。実際のCloudflare/Groqは専用試験キーをActions Secretsに設定し、`live=true` を指定。公開済みKBC DBをその場でハッシュ検証し、架空の日本語メッセージ、記憶、実キャラID・形態・Lv・数値・Lv変更のテストを推論。LINE本番への送信や既存認証情報利用なし。
 
 2026-12-31: CloudflareのWorkers Free（1日10,000 Neurons）を確認。専用のテストキーを使った [実測Actions](https://github.com/sinsuirakv0/KBC-rakv0-LINE-bot-v2/actions/runs/52822318461) でGLM/Gemma各5項目（日本語、記憶、KBC、レベル追従）成功、合計12 API呼び出し・13,773入力/2,557出力・約182 Neurons。Cloudflareのみを本番で有効にする。Groqキーは未設定のまま。
+
+## 雑談と検索の分離
+- 会話の意図判定はローカルの `ai/intent.mjs`。通常会話、ツッコミ、訂正、検索拒否にはKBCツールを渡さず、検索用の過去参照もプロンプトに添付しない。会話履歴は維持する。Cloudflare/Groq/Copilotに共通適用。
+- 明示的なキャラ・敵・ステージのデータ要求、または直前に成功した検索に対する具体的な項目・レベルの追加質問だけで検索を許可。別の会話を挟んだ短いレベル変更は検索しないが、「さっきのキャラ」など明確な指定で以前の参照を再利用できる。判定が曖昧な場合は通常会話として対象の確認を優先。追加AI呼び出しなし。
+- `ai_usage` に `intent` (`chat`/`kbc`) と `kbcSearches` を記録。質問本文・ID・認証情報はログに出さない。
