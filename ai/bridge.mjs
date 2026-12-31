@@ -76,7 +76,7 @@ function createCopilotHandler(accounts,{createClient=(opts)=>new CopilotClient(o
       const parts=[result,...(result.compression?[result.compression]:[])];
       for(const p of parts){if(Number.isFinite(p.inputTokens)&&Number.isFinite(p.outputTokens)){usage.inputTokens+=p.inputTokens;usage.outputTokens+=p.outputTokens;}else usage.measured=false;}
       // 文面・送信者MID・認証情報を標準ログへ出さない。
-      log({kind:'ai_usage',model:result.model,credits:result.totalCredits,cumulativeCredits:usage.credits,inputTokens:result.inputTokens,outputTokens:result.outputTokens,compressionCredits:result.compression?.credits??0,compressionInputTokens:result.compression?.inputTokens??null,compressionOutputTokens:result.compression?.outputTokens??null,recentMessages:result.recentMessages,summaryChars:result.summaryChars,recalledEntries:result.recalledEntries,contextBytes:result.contextBytes,memoryStart:memoryLog(initialMemory),memoryPeakWorkingSetMB:monitor.peakMB});
+      log({kind:'ai_usage',intent:result.intent,kbcSearches:result.kbcSearches,model:result.model,credits:result.totalCredits,cumulativeCredits:usage.credits,inputTokens:result.inputTokens,outputTokens:result.outputTokens,compressionCredits:result.compression?.credits??0,compressionInputTokens:result.compression?.inputTokens??null,compressionOutputTokens:result.compression?.outputTokens??null,recentMessages:result.recentMessages,summaryChars:result.summaryChars,recalledEntries:result.recalledEntries,contextBytes:result.contextBytes,memoryStart:memoryLog(initialMemory),memoryPeakWorkingSetMB:monitor.peakMB});
       return {...reply(result.reply,saveMemory(chat)),success:true};
     }catch{
       if(chat&&!counted){usage.calls=chat.calls;usage.credits=chat.spend;usage.measured=false;}
@@ -117,7 +117,7 @@ export function createAiHandler(accounts,options={}){
     if(forced&&!canCopilot)return reply('CopilotはBOT管理者かつ本人認証済みの方だけ利用できます。',previous);
     if(forced&&!forced[1])return reply('!ai copilot 質問',previous);
     const actual=forced?forced[1]:question;
-    const intent=classify(actual,previous?.lastRefs??[]);
+    const intent=classify(actual,previous??{});
     const order=providerOrder(intent,{copilot:canCopilot,external,forceProvider:forced?'copilot':null});
     if(!order.length)return reply('外部AIは未設定です。CopilotはBOT管理者かつ本人認証済みの方のみ利用できます。',previous);
     if(busy)return reply('AIは処理中です。少し待ってから再実行してください。',previous);
@@ -162,10 +162,10 @@ export function createAiHandler(accounts,options={}){
           loadMemory(chat,previous);
           chat.infer=externalInference(spec,external[spec.provider],usage,{fetchImpl,signal:controller.signal,deadline:Math.min(deadline,Date.now()+33000)});
           // Display name remains local; do not send OC member IDs or automatically fetched names to new providers.
-          const result=await chat.turn(stripPrivate(actual),{displayName:cap(input.displayName,64),external:true,requireKbc:intent.requireKbc,omitTools:intent.greeting});
+          const result=await chat.turn(stripPrivate(actual),{displayName:cap(input.displayName,64),external:true});
           await monitor.sample();
           if(monitor.pressure)throw Error('AiMemoryPressure');
-          log({kind:'ai_usage',provider:spec.provider,model:spec.model,credits:0,inputTokens:result.inputTokens,outputTokens:result.outputTokens,apiRequests:result.apiRequests,compressionInputTokens:result.compression?.inputTokens??null,compressionOutputTokens:result.compression?.outputTokens??null,recentMessages:result.recentMessages,summaryChars:result.summaryChars,recalledEntries:result.recalledEntries,contextBytes:result.contextBytes,memoryStart:memoryLog(initial),memoryPeakWorkingSetMB:monitor.peakMB});
+          log({kind:'ai_usage',intent:result.intent,kbcSearches:result.kbcSearches,provider:spec.provider,model:spec.model,credits:0,inputTokens:result.inputTokens,outputTokens:result.outputTokens,apiRequests:result.apiRequests,compressionInputTokens:result.compression?.inputTokens??null,compressionOutputTokens:result.compression?.outputTokens??null,recentMessages:result.recentMessages,summaryChars:result.summaryChars,recalledEntries:result.recalledEntries,contextBytes:result.contextBytes,memoryStart:memoryLog(initial),memoryPeakWorkingSetMB:monitor.peakMB});
           return {...reply(result.reply,saveMemory(chat)),success:true};
         }catch(e){
           // Do not log exceptions, text, headers or raw responses.
