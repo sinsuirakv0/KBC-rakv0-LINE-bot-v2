@@ -91,7 +91,7 @@ export class Kbc {
         const canonical=preferred&&matches.find(u=>u.id===preferred.id&&u.forms.some(f=>normalize(f.name)===normalize(preferred.baseName)));
         if(canonical)matches=[canonical];
       }
-      if(matches.length!==1)return {kind,query:args.query,source:origin,status:matches.length?'ambiguous':'not_found',total:matches.length,candidates:matches.slice(0,8).map(u=>({id:u.id,names:u.forms.map(f=>f.name)}))};
+      if(matches.length!==1)return {kind,query:args.query,source:origin,status:matches.length?'ambiguous':'not_found',total:matches.length,candidates:matches.slice(0,8).map(u=>({id:u.id,names:u.forms.map(f=>f.name),forms:u.forms.map(f=>({code:f.code,name:f.name}))}))};
       const u=matches[0];const f=form==='auto'?(u.forms.find(f=>normalize(f.name)===query)??u.forms.at(-1)):form==='last'?u.forms.at(-1):u.forms.find(f=>f.code===form);
       if(!f)return {kind,query:args.query,source:origin,status:'invalid_form',id:u.id,forms:u.forms.map(f=>({code:f.code,name:f.name}))};
       const stats=calculate(u,f,data.growth[u.growth],level);
