@@ -34,11 +34,12 @@ export function classify(question,lastRefs=[]){
 // No model call for routing; both alternatives can use the same context and KBC tools.
 export function providerOrder(intent,{copilot=false,external={},forceProvider=null}={}){
   const cloud=external.cloudflare?CLOUD_MODELS:[];
+  const detailedCloud=intent.kbc||intent.complex?[...cloud].reverse():cloud;
   const groq=external.groq?GROQ_MODELS:[];
   const cop=copilot?[{provider:'copilot',model:'auto'}]:[];
   if(forceProvider)return [...cloud,...groq,...cop].filter(x=>x.provider===forceProvider);
-  if(intent.complex&&copilot)return [...cop,...groq,...cloud];
-  if(intent.kbc||intent.complex)return [...groq,...cloud,...cop];
+  if(intent.complex&&copilot)return [...cop,...groq,...detailedCloud];
+  if(intent.kbc||intent.complex)return [...groq,...detailedCloud,...cop];
   return [...cloud,...groq,...cop];
 }
 export function stripPrivate(text){
