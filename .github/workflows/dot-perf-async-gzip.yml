@@ -1,0 +1,24 @@
+name: Offline log compression verification
+on:
+  push:
+    branches: [dot-perf-async-gzip-20270102]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'sinsuirakv0/KBC-rakv0-LINE-bot-v2' && github.ref == 'refs/heads/dot-perf-async-gzip-20270102'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm run check
+      - run: npm run smoke:persistence
+      - run: npm run smoke:logs
