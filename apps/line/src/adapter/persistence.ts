@@ -84,7 +84,7 @@ export class GitHubPersistence {
       return response.json() as Promise<{ content: string }>;
     })();
     if (!blob.content) throw new Error("MissingGitHubBlob");
-    return { data: Buffer.from(blob.content.replace(/\s/g, ""), "base64"), sha: metadata.sha };
+    return { data: Buffer.from(blob.content, "base64"), sha: metadata.sha };
   }
 
   async writeVersionedRemote(path: string, data: Buffer, sha?: string): Promise<boolean> {
