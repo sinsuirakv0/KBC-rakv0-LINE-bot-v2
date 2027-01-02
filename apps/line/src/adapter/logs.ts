@@ -1,5 +1,6 @@
 ﻿import { createHash } from "node:crypto";
-import { gzipSync, gunzipSync } from "node:zlib";
+import { gzip, gunzip } from "node:zlib";
+import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import type { NativeCore } from "../protocol/native.js";
 import type { PendingLog } from "../protocol/generated/PendingLog.js";
@@ -10,6 +11,8 @@ type FileInfo = { name: string; count: number; rawBytes: number; bytes: number; 
 type Header = { v: number; kind: string; context: Record<string, unknown> };
 type Manifest = Header & { files: FileInfo[]; active: string | null };
 const TARGET_BYTES = 4 * 1024 * 1024;
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 const digest = (text: string | Buffer): string => createHash("sha256").update(text).digest("hex");
 
 // 周期ではファイルを閉じず、同じ追記先を容量まで更新する。最新の遠隔SHAで競合を検出する。
@@ -48,8 +51,8 @@ export class LogSync {
     if (manifest.v !== 1 || manifest.kind !== kind || !Array.isArray(manifest.files) || manifest.files.length > 4096) throw new Error("InvalidLogManifest");
     const header = JSON.stringify({ v: 1, kind, context: manifest.context }) + "\n";
     const seen = new Set<string>();
-    const unpack = (data: Buffer): string[] => {
-      const raw = gunzipSync(data, { maxOutputLength: 8 * 1024 * 1024 + 65536 }).toString("utf8").split("\n");
+    const unpack = async (data: Buffer): Promise<string[]> => {
+      const raw = (await gunzipAsync(data, { maxOutputLength: 8 * 1024 * 1024 + 65536 })).toString("utf8").split("\n");
       const actual = JSON.parse(raw.shift()!);
       if (actual.v !== 1 || actual.kind !== kind || JSON.stringify(actual.context) !== JSON.stringify(manifest.context)) throw new Error("LogHeaderMismatch");
       return raw.filter(Boolean);
@@ -62,22 +65,22 @@ export class LogSync {
       const data = await this.github.readVersionedRemote(`${path}/${file.name}`);
       if (!data) throw new Error("MissingSealedLog");
       if (file.sha256 && digest(data.data) !== file.sha256) throw new Error("SealedLogChecksumMismatch");
-      for (const row of unpack(data.data)) seen.add(digest(row));
+      for (const row of await unpack(data.data)) seen.add(digest(row));
     }
     let number = manifest.active ? Number(manifest.active.slice(0, 6)) : 1;
     const loadActive = async () => {
       const name = String(number).padStart(6, "0") + ".jsonl.gz";
       const remote = await this.github.readVersionedRemote(`${path}/${name}`);
-      const rows = remote ? unpack(remote.data) : [];
+      const rows = remote ? await unpack(remote.data) : [];
       for (const row of rows) seen.add(digest(row));
       return { name, remote, rows, bytes: Buffer.byteLength(header) + rows.reduce((n, row) => n + Buffer.byteLength(row) + 1, 0), dirty: false };
     };
     let active = await loadActive();
     const save = async (): Promise<boolean> => {
       const raw = header + active.rows.join("\n") + "\n";
-      const packed = !active.dirty && active.remote ? active.remote.data : gzipSync(raw, { level: 6 });
+      const packed = !active.dirty && active.remote ? active.remote.data : await gzipAsync(raw, { level: 6 });
       if (active.dirty && !await this.github.writeVersionedRemote(`${path}/${active.name}`, packed, active.remote?.sha)) return false;
-      const rawBytes = !active.dirty && active.remote ? gunzipSync(packed, { maxOutputLength: 8 * 1024 * 1024 + 65536 }).length : Buffer.byteLength(raw);
+      const rawBytes = !active.dirty && active.remote ? (await gunzipAsync(packed, { maxOutputLength: 8 * 1024 * 1024 + 65536 })).length : Buffer.byteLength(raw);
       const info = { name: active.name, count: active.rows.length, rawBytes, bytes: packed.length, sha256: digest(packed) };
       const index = manifest.files.findIndex(file => file.name === active.name);
       if (index < 0) manifest.files.push(info); else manifest.files[index] = info;
